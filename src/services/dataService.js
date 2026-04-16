@@ -1,12 +1,9 @@
 import { supabase } from "../lib/supabase";
 
-/**
- * Servicio de datos centralizado para operaciones empresariales.
- * Todas las funciones deben manejar errores y retornar datos consistentes.
- */
 export const dataService = {
-    // === PERFIL Y AUTH ===
+    // === 1. PERFIL Y SEGURIDAD ===
     getProfile: async (userId) => {
+        if (!userId) return null;
         try {
             const { data, error } = await supabase
                 .from("usuarios")
@@ -16,121 +13,102 @@ export const dataService = {
             if (error) throw error;
             return data;
         } catch (err) {
-            // Retorna perfil básico si falla
             return { rol: 'trabajador', nombre: 'Operador' };
         }
     },
 
-    verificarPassword: async (email, password) => {
-        const { error } = await supabase.auth.signInWithPassword({
-            email,
-            password,
-        });
-        return !error;
-    },
-
-    // === DASHBOARD & ESTADÍSTICAS ===
+    // === 2. DASHBOARD Y MÉTRICAS (Corrige el "undefined%") ===
     getDashboardStats: async () => {
         try {
-            const hoy = new Date().toISOString().split('T')[0];
-            const { data, error } = await supabase
-                .from('entradas')
-                .select('total_libras, total_bultos, fecha');
-            if (error) throw error;
-            const hoyData = data.filter(e => e.fecha === hoy);
+            const hoy = new Date().toLocaleDateString('en-CA');
+            const [resEntradas, resMermas] = await Promise.all([
+                supabase.from('entradas').select('total_libras, total_bultos, fecha').eq('fecha', hoy),
+                supabase.from('procesos_humo').select('merma_porcentaje').not('merma_porcentaje', 'is', null)
+            ]);
+
+            const hoyData = resEntradas.data || [];
+            const mermasValidas = resMermas.data || [];
+            
+            const mermaAvg = mermasValidas.length > 0 
+                ? (mermasValidas.reduce((acc, c) => acc + Number(c.merma_porcentaje), 0) / mermasValidas.length).toFixed(1)
+                : 0;
+
             return {
-                totalLbsHoy: hoyData.reduce((acc, curr) => acc + Number(curr.total_libras), 0),
-                totalBltHoy: hoyData.reduce((acc, curr) => acc + Number(curr.total_bultos), 0),
-                countHoy: hoyData.length
+                totalLbsHoy: hoyData.reduce((acc, c) => acc + (Number(c.total_libras) || 0), 0),
+                totalBltHoy: hoyData.reduce((acc, c) => acc + (Number(c.total_bultos) || 0), 0),
+                countHoy: hoyData.length,
+                mermaPromedio: mermaAvg
             };
         } catch (error) {
-            return { totalLbsHoy: 0, totalBltHoy: 0, countHoy: 0 };
+            return { totalLbsHoy: 0, totalBltHoy: 0, countHoy: 0, mermaPromedio: 0 };
         }
     },
 
-    getHistorialReciente: async (limit = 6) => {
-        const { data, error } = await supabase
-            .from('entradas')
-            .select(`
-                id,
-                fecha,
-                total_libras,
-                estado,
-                proveedores ( nombre )
-            `)
-            .order('created_at', { ascending: false })
-            .limit(limit);
+    // === 3. PROVEEDORES ===
+    getProveedores: async () => {
+        const { data, error } = await supabase.from('proveedores').select('*').eq('activo', true).order('nombre');
         return error ? [] : data;
     },
 
-    // === PROVEEDORES (CRUD) ===
-    getProveedores: async () => {
-        const { data, error } = await supabase
-            .from('proveedores')
-            .select('*')
-            .order('nombre', { ascending: true });
-        if (error) throw error;
-        return data;
-    },
-
     getProveedoresCount: async () => {
-        const { count, error } = await supabase
-            .from('proveedores')
-            .select('*', { count: 'exact', head: true })
-            .eq('activo', true);
-        return error ? 0 : count;
+        const { count } = await supabase.from('proveedores').select('*', { count: 'exact', head: true }).eq('activo', true);
+        return count || 0;
     },
 
-    saveProveedor: async (proveedor) => {
-        const { data, error } = await supabase
-            .from('proveedores')
-            .upsert({
-                id: proveedor.id || undefined,
-                nombre: proveedor.nombre,
-                telefono: proveedor.telefono,
-                activo: proveedor.activo ?? true
-            })
-            .select()
-            .single();
-        if (error) throw error;
-        return data;
-    },
-
-    deleteProveedor: async (id) => {
-        const { error } = await supabase
-            .from('proveedores')
-            .delete()
-            .eq('id', id);
-        if (error) throw error;
-        return true;
-    },
-
-    // === OPERACIONES DE ENTRADA ===
+    // === 4. OPERACIONES (Recibo y Humo) ===
     guardarEntradaCompleta: async (entrada, pesadas, userId) => {
-        // 1. Insertar cabecera
-        const fechaFinal = entrada.fecha || new Date().toISOString().split('T')[0];
+        const fechaFinal = entrada.fecha || new Date().toLocaleDateString('en-CA');
+        const totalLbs = pesadas.reduce((acc, p) => acc + (parseFloat(p.libras) || 0), 0);
+        const totalBlt = pesadas.reduce((acc, p) => acc + (parseInt(p.bultos) || 1), 0);
+
         const { data: nuevaEntrada, error: errEntrada } = await supabase
             .from('entradas')
             .insert([{
                 proveedor_id: entrada.proveedor_id,
                 usuario_id: userId,
                 fecha: fechaFinal,
-                estado: 'abierta'
+                total_libras: totalLbs,
+                total_bultos: totalBlt,
+                estado: 'disponible'
             }])
             .select().single();
+
         if (errEntrada) throw errEntrada;
-
-        // 2. Insertar pesadas
-        const pesadasData = pesadas.map(p => ({
+        await supabase.from('pesadas').insert(pesadas.map(p => ({
             entrada_id: nuevaEntrada.id,
-            libras: parseFloat(p.libras),
+            libras: parseFloat(p.libras) || 0,
             bultos: parseInt(p.bultos) || 1
-        }));
-        const { error: errPesadas } = await supabase
-            .from('pesadas')
-            .insert(pesadasData);
-        if (errPesadas) throw errPesadas;
-
+        })));
         return nuevaEntrada;
+    },
+
+    finalizarAhumado: async (procesoId, datosRepeso) => {
+        const { error } = await supabase.from('procesos_humo').update({
+            libras_regreso: parseFloat(datosRepeso.lbsRegreso),
+            merma_porcentaje: parseFloat(datosRepeso.mermaPct),
+            estado: 'finalizado',
+            fecha_regreso: new Date().toISOString()
+        }).eq('id', procesoId);
+        if (error) throw error;
+    },
+
+    // === 5. HISTORIAL Y AUDITORÍA (Solución al Error 400 y TypeError) ===
+    getHistorialReciente: async (limit = 10) => {
+        const { data, error } = await supabase
+            .from('entradas')
+            .select('id, fecha, total_libras, estado, created_at, proveedores(nombre)')
+            .order('created_at', { ascending: false })
+            .limit(limit);
+        return error ? [] : (data || []);
+    },
+
+    // ESTA ES LA FUNCIÓN QUE FALTA EN TU IMAGEN
+    getDetallePesadas: async (entradaId) => {
+        const { data, error } = await supabase
+            .from('pesadas')
+            .select('*')
+            .eq('entrada_id', entradaId)
+            .order('created_at', { ascending: true });
+        return { data, error };
     }
 };

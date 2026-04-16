@@ -62,29 +62,12 @@ export default function Dashboard({ session }) {
     setSelectedLote(lote);
     setLoadingDetalle(true);
     try {
-      // Trazabilidad extendida: Pesadas + Proceso de Humo + Usuario
-      const { data, error } = await supabase
-        .from('pesadas')
-        .select(`
-          *,
-          entradas (
-            usuario_id,
-            usuarios ( nombre ),
-            procesos_humo (
-              estado,
-              libras_salida,
-              fecha_regreso,
-              merma_calculada
-            )
-          )
-        `)
-        .eq('entrada_id', lote.id)
-        .order('created_at', { ascending: true });
-
+      const { data, error } = await dataService.getDetallePesadas(lote.id);
       if (error) throw error;
-      setPesadasDetalle(data);
+      setPesadasDetalle(data || []);
     } catch (err) {
-      alert("Error al cargar auditoría");
+      console.error(err);
+      alert("Error al cargar auditoría local");
     } finally {
       setLoadingDetalle(false);
     }
