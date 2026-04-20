@@ -1,188 +1,350 @@
-import { useState, useEffect } from "react";
-import { Outlet, NavLink, useNavigate, useLocation } from "react-router-dom";
-import { 
-  LayoutDashboard, FileInput, Users, LogOut, 
-  ShieldCheck, User, Flame, Scale 
+import { useEffect, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import {
+  Flame,
+  LayoutDashboard,
+  LogOut,
+  Scale,
+  ShieldCheck,
+  Truck,
+  User,
+  Warehouse,
 } from "lucide-react";
 import { supabase } from "../lib/supabase";
 
-export default function MainLayout({ session, userRole }) {
+const MOBILE_BREAKPOINT = 920;
+
+export default function MainLayout({ userProfile }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth <= MOBILE_BREAKPOINT);
 
   useEffect(() => {
-    const handleResize = () => setIsMobile(window.innerWidth <= 768);
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
+    const onResize = () => setIsMobile(window.innerWidth <= MOBILE_BREAKPOINT);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const handleLogout = async () => {
-    await supabase.auth.signOut();
-    navigate("/login");
-  };
-
-  const navItems = [
-    { to: "/", label: "Inicio", icon: <LayoutDashboard size={isMobile ? 24 : 20} />, roles: ['admin', 'trabajador'] },
-    { to: "/entradas", label: "Recibo", icon: <FileInput size={isMobile ? 24 : 20} />, roles: ['admin', 'trabajador'] },
-    { to: "/humo", label: "Humo", icon: <Flame size={isMobile ? 24 : 20} />, roles: ['admin', 'trabajador'] },
-    { to: "/repeso", label: "Repeso", icon: <Scale size={isMobile ? 24 : 20} />, roles: ['admin', 'trabajador'] },
-    { to: "/proveedores", label: "Provs", icon: <Users size={isMobile ? 24 : 20} />, roles: ['admin'] },
+  const navigation = [
+    {
+      to: "/",
+      label: "Inicio",
+      icon: LayoutDashboard,
+      roles: ["admin", "trabajador"],
+    },
+    {
+      to: "/entradas",
+      label: "Entradas",
+      icon: Warehouse,
+      roles: ["admin", "trabajador"],
+    },
+    {
+      to: "/ahumado",
+      label: "Ahumado",
+      icon: Flame,
+      roles: ["admin", "trabajador"],
+    },
+    {
+      to: "/repeso",
+      label: "Repeso",
+      icon: Scale,
+      roles: ["admin", "trabajador"],
+    },
+    {
+      to: "/proveedores",
+      label: "Proveedores",
+      icon: Truck,
+      roles: ["admin"],
+    },
   ];
 
-  // Título dinámico para la Topbar
-  const getTitle = () => {
-    const active = navItems.find(item => item.to === location.pathname);
-    return active ? active.label : "LSR SYSTEM";
-  };
+  const visibleNavigation = navigation.filter((item) =>
+    item.roles.includes(userProfile?.rol || "trabajador")
+  );
+
+  const currentLabel =
+    visibleNavigation.find((item) => item.to === location.pathname)?.label || "LSR System";
+
+  async function handleLogout() {
+    await supabase.auth.signOut();
+    navigate("/login", { replace: true });
+  }
 
   return (
-    <div style={s.layout}>
-      {/* TOPBAR: Más delgada en móvil */}
-      <header style={s.topbar}>
-        <div style={s.brand}>
-          <span style={s.logoText}>LSR</span>
-          <span style={s.proBadge}>PRO</span>
-        </div>
-        
-        <div style={s.headerRight}>
-          <div style={userRole === 'admin' ? s.adminBadge : s.workerBadge}>
-            {userRole === 'admin' ? <ShieldCheck size={12} /> : <User size={12} />}
-            <span style={s.roleText}>{userRole?.toUpperCase()}</span>
+    <div style={styles.shell}>
+      <header style={styles.topbar}>
+        <div>
+          <div style={styles.brandRow}>
+            <span style={styles.brand}>LSR</span>
+            <span style={styles.brandTag}>Acopio</span>
           </div>
-          {isMobile && (
-            <button onClick={handleLogout} style={s.mobileLogout}>
-              <LogOut size={18} color="#ef4444" />
+          <p style={styles.routeLabel}>{currentLabel}</p>
+        </div>
+
+        <div style={styles.userBox}>
+          <div style={userProfile?.rol === "admin" ? styles.roleAdmin : styles.roleWorker}>
+            {userProfile?.rol === "admin" ? <ShieldCheck size={14} /> : <User size={14} />}
+            <span>{(userProfile?.rol || "trabajador").toUpperCase()}</span>
+          </div>
+          {!isMobile && (
+            <button type="button" style={styles.logoutButton} onClick={handleLogout}>
+              <LogOut size={16} />
+              Cerrar sesion
             </button>
           )}
         </div>
       </header>
 
-      <div style={s.wrapper}>
-        {/* SIDEBAR (Desktop) */}
+      <div style={isMobile ? styles.bodyMobile : styles.bodyDesktop}>
         {!isMobile && (
-          <aside style={s.sidebar}>
-            <nav style={s.desktopNav}>
-              {navItems.map(item => (
-                item.roles.includes(userRole) && (
-                  <NavLink 
-                    key={item.to} 
-                    to={item.to} 
-                    style={({isActive}) => isActive ? s.activeLink : s.link}
-                  >
-                    {item.icon} {item.label}
-                  </NavLink>
-                )
-              ))}
-            </nav>
-            <button onClick={handleLogout} style={s.logoutBtn}>
-              <LogOut size={20} /> Cerrar Sesión
-            </button>
+          <aside style={styles.sidebar}>
+            <div style={styles.sidebarPanel}>
+              <p style={styles.sidebarTitle}>Operacion diaria</p>
+              <nav style={styles.nav}>
+                {visibleNavigation.map((item) => {
+                  const Icon = item.icon;
+
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      style={({ isActive }) => ({
+                        ...styles.link,
+                        ...(isActive ? styles.linkActive : null),
+                      })}
+                    >
+                      <Icon size={18} />
+                      <span>{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </nav>
+            </div>
           </aside>
         )}
 
-        {/* CONTENIDO: Scroll independiente */}
-        <main style={s.main}>
-          <div style={s.scrollContainer}>
-            <Outlet context={{ isMobile }} />
-          </div>
+        <main style={styles.main}>
+          <Outlet />
         </main>
-
-        {/* BOTTOM NAV (Móvil): Estilo iOS/Android */}
-        {isMobile && (
-          <nav style={s.bottomNav}>
-            {navItems.map(item => (
-              item.roles.includes(userRole) && (
-                <NavLink 
-                  key={item.to} 
-                  to={item.to} 
-                  style={({isActive}) => ({
-                    ...s.mobileLink,
-                    color: isActive ? "#38bdf8" : "#64748b"
-                  })}
-                >
-                  <div style={location.pathname === item.to ? s.mobileIconActive : {}}>
-                    {item.icon}
-                  </div>
-                  <span style={s.mobileLabel}>{item.label}</span>
-                </NavLink>
-              )
-            ))}
-          </nav>
-        )}
       </div>
+
+      {isMobile && (
+        <nav style={styles.mobileNav}>
+          {visibleNavigation.map((item) => {
+            const Icon = item.icon;
+            const isActive = location.pathname === item.to;
+
+            return (
+              <NavLink key={item.to} to={item.to} style={styles.mobileLink}>
+                <div style={isActive ? styles.mobileIconActive : styles.mobileIcon}>
+                  <Icon size={18} />
+                </div>
+                <span style={isActive ? styles.mobileTextActive : styles.mobileText}>
+                  {item.label}
+                </span>
+              </NavLink>
+            );
+          })}
+          <button type="button" style={styles.mobileLogout} onClick={handleLogout}>
+            <LogOut size={18} />
+            Salir
+          </button>
+        </nav>
+      )}
     </div>
   );
 }
 
-const s = {
-  layout: { 
-    height: "100vh", 
-    display: "flex", 
-    flexDirection: "column", 
-    background: "#0b1220", 
-    color: "#f8fafc",
-    fontFamily: "'Inter', sans-serif",
-    overflow: "hidden" 
+const styles = {
+  shell: {
+    minHeight: "100vh",
+    background:
+      "radial-gradient(circle at top, rgba(14, 165, 233, 0.12), transparent 40%), #07111f",
+    color: "#e2e8f0",
   },
   topbar: {
-    height: "60px",
-    background: "#111827",
-    borderBottom: "1px solid #1e293b",
+    position: "sticky",
+    top: 0,
+    zIndex: 20,
     display: "flex",
-    alignItems: "center",
     justifyContent: "space-between",
-    padding: "0 20px",
-    zIndex: 100
-  },
-  brand: { display: "flex", alignItems: "center", gap: "6px" },
-  logoText: { fontWeight: "900", fontSize: "18px", letterSpacing: "1px" },
-  proBadge: { background: "#38bdf8", color: "#0b1220", fontSize: "10px", fontWeight: "900", padding: "2px 6px", borderRadius: "5px" },
-  headerRight: { display: "flex", alignItems: "center", gap: "12px" },
-  roleText: { fontSize: "10px", fontWeight: "800", marginLeft: "5px" },
-  
-  wrapper: { display: "flex", flex: 1, overflow: "hidden" },
-  
-  // Desktop Sidebar
-  sidebar: { width: "260px", background: "#111827", borderRight: "1px solid #1e293b", display: "flex", flexDirection: "column", padding: "20px" },
-  desktopNav: { display: "flex", flexDirection: "column", gap: "10px", flex: 1 },
-  link: { display: "flex", alignItems: "center", gap: "12px", padding: "12px", borderRadius: "12px", color: "#94a3b8", textDecoration: "none", transition: "0.2s", fontWeight: "600" },
-  activeLink: { display: "flex", alignItems: "center", gap: "12px", padding: "12px", borderRadius: "12px", color: "#fff", background: "rgba(56, 189, 248, 0.15)", textDecoration: "none", border: "1px solid rgba(56, 189, 248, 0.2)" },
-  
-  // Main Content
-  main: { flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", position: "relative" },
-  scrollContainer: { flex: 1, overflowY: "auto", padding: window.innerWidth <= 768 ? "15px" : "30px", paddingBottom: window.innerWidth <= 768 ? "90px" : "30px" },
-
-  // Bottom Nav (Mobile)
-  bottomNav: {
-    position: "fixed",
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: "75px",
-    background: "#111827",
-    borderTop: "1px solid #1e293b",
-    display: "flex",
-    justifyContent: "space-around",
     alignItems: "center",
-    paddingBottom: "15px", // Espacio para el indicador de iPhone
-    zIndex: 1000
+    gap: "16px",
+    padding: "18px 24px",
+    background: "rgba(7, 17, 31, 0.92)",
+    backdropFilter: "blur(14px)",
+    borderBottom: "1px solid rgba(148, 163, 184, 0.12)",
   },
-  mobileLink: {
+  brandRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+  },
+  brand: {
+    fontSize: "1.2rem",
+    fontWeight: 900,
+    letterSpacing: "0.08em",
+  },
+  brandTag: {
+    fontSize: "0.75rem",
+    fontWeight: 700,
+    padding: "4px 8px",
+    borderRadius: "999px",
+    background: "rgba(56, 189, 248, 0.18)",
+    color: "#7dd3fc",
+  },
+  routeLabel: {
+    marginTop: "4px",
+    fontSize: "0.9rem",
+    color: "#94a3b8",
+  },
+  userBox: {
+    display: "flex",
+    alignItems: "center",
+    gap: "12px",
+  },
+  roleAdmin: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "8px",
+    borderRadius: "999px",
+    padding: "8px 12px",
+    background: "rgba(56, 189, 248, 0.12)",
+    color: "#7dd3fc",
+    border: "1px solid rgba(56, 189, 248, 0.24)",
+    fontSize: "0.8rem",
+    fontWeight: 800,
+  },
+  roleWorker: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "8px",
+    borderRadius: "999px",
+    padding: "8px 12px",
+    background: "rgba(148, 163, 184, 0.12)",
+    color: "#cbd5e1",
+    border: "1px solid rgba(148, 163, 184, 0.16)",
+    fontSize: "0.8rem",
+    fontWeight: 800,
+  },
+  logoutButton: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "8px",
+    border: "1px solid rgba(248, 113, 113, 0.24)",
+    background: "rgba(127, 29, 29, 0.22)",
+    color: "#fca5a5",
+    borderRadius: "12px",
+    padding: "10px 14px",
+    cursor: "pointer",
+    fontWeight: 700,
+  },
+  bodyDesktop: {
+    display: "grid",
+    gridTemplateColumns: "280px minmax(0, 1fr)",
+    minHeight: "calc(100vh - 84px)",
+  },
+  bodyMobile: {
+    minHeight: "calc(100vh - 84px)",
+  },
+  sidebar: {
+    padding: "24px 0 24px 24px",
+  },
+  sidebarPanel: {
+    height: "100%",
+    borderRadius: "24px",
+    background: "rgba(15, 23, 42, 0.86)",
+    border: "1px solid rgba(148, 163, 184, 0.12)",
+    padding: "24px 18px",
+  },
+  sidebarTitle: {
+    fontSize: "0.85rem",
+    fontWeight: 800,
+    color: "#94a3b8",
+    textTransform: "uppercase",
+    letterSpacing: "0.08em",
+    marginBottom: "16px",
+  },
+  nav: {
     display: "flex",
     flexDirection: "column",
-    alignItems: "center",
-    textDecoration: "none",
-    gap: "4px",
-    flex: 1
+    gap: "10px",
   },
-  mobileLabel: { fontSize: "10px", fontWeight: "700" },
-  mobileIconActive: { color: "#38bdf8", transform: "translateY(-2px)", transition: "0.2s" },
-
-  // Badges
-  adminBadge: { background: "rgba(56, 189, 248, 0.1)", color: "#38bdf8", padding: "5px 12px", borderRadius: "8px", border: "1px solid #38bdf8", display: "flex", alignItems: "center" },
-  workerBadge: { background: "#1e293b", color: "#94a3b8", padding: "5px 12px", borderRadius: "8px", display: "flex", alignItems: "center" },
-  
-  mobileLogout: { background: "rgba(239, 68, 68, 0.1)", border: "none", padding: "8px", borderRadius: "8px", display: "flex", alignItems: "center" },
-  logoutBtn: { marginTop: "auto", display: "flex", alignItems: "center", gap: "10px", color: "#ef4444", background: "none", border: "none", cursor: "pointer", fontWeight: "bold", padding: "10px" }
+  link: {
+    display: "flex",
+    alignItems: "center",
+    gap: "12px",
+    padding: "14px 16px",
+    borderRadius: "16px",
+    color: "#cbd5e1",
+    textDecoration: "none",
+    border: "1px solid transparent",
+  },
+  linkActive: {
+    background: "linear-gradient(135deg, rgba(14, 165, 233, 0.18), rgba(16, 185, 129, 0.1))",
+    border: "1px solid rgba(56, 189, 248, 0.24)",
+    color: "#f8fafc",
+  },
+  main: {
+    padding: "24px",
+  },
+  mobileNav: {
+    position: "fixed",
+    left: "12px",
+    right: "12px",
+    bottom: "12px",
+    zIndex: 30,
+    display: "grid",
+    gridTemplateColumns: "repeat(5, minmax(0, 1fr))",
+    gap: "8px",
+    padding: "10px",
+    borderRadius: "24px",
+    background: "rgba(15, 23, 42, 0.95)",
+    backdropFilter: "blur(14px)",
+    border: "1px solid rgba(148, 163, 184, 0.14)",
+  },
+  mobileLink: {
+    display: "grid",
+    justifyItems: "center",
+    gap: "4px",
+    textDecoration: "none",
+    color: "#94a3b8",
+  },
+  mobileIcon: {
+    width: "36px",
+    height: "36px",
+    display: "grid",
+    placeItems: "center",
+    borderRadius: "12px",
+  },
+  mobileIconActive: {
+    width: "36px",
+    height: "36px",
+    display: "grid",
+    placeItems: "center",
+    borderRadius: "12px",
+    background: "rgba(56, 189, 248, 0.16)",
+    color: "#7dd3fc",
+  },
+  mobileText: {
+    fontSize: "0.65rem",
+  },
+  mobileTextActive: {
+    fontSize: "0.65rem",
+    color: "#e2e8f0",
+    fontWeight: 700,
+  },
+  mobileLogout: {
+    display: "grid",
+    justifyItems: "center",
+    alignContent: "center",
+    gap: "4px",
+    border: "none",
+    borderRadius: "16px",
+    background: "rgba(127, 29, 29, 0.16)",
+    color: "#fca5a5",
+    cursor: "pointer",
+    fontSize: "0.65rem",
+    fontWeight: 700,
+  },
 };

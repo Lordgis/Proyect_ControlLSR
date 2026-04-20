@@ -1,189 +1,504 @@
-import { useState, useEffect } from "react";
-import { dataService } from "../services/dataService"; 
-import { Package, Plus, Trash2, Save, Loader2, Scale, AlertCircle, Edit3, History } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { AlertCircle, Loader2, Pencil, Plus, Save, Trash2, Weight } from "lucide-react";
+import { dataService } from "../services/dataService";
+
+const STORAGE_KEYS = {
+  provider: "lsr.entrada.proveedor",
+  weights: "lsr.entrada.pesadas",
+};
+
+function getStoredWeights() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEYS.weights);
+    return saved ? JSON.parse(saved) : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function Entradas({ user }) {
-  const [loading, setLoading] = useState(false);
   const [proveedores, setProveedores] = useState([]);
-  const [error, setError] = useState(null);
-  
-  // --- PERSISTENCIA DE ESTADO (MEMORIA) ---
-  const [listaPesadas, setListaPesadas] = useState(() => {
-    const saved = localStorage.getItem("operacion_pesadas");
-    return saved ? JSON.parse(saved) : [];
-  });
-
-  const [form, setForm] = useState(() => {
-    return { 
-      proveedor_id: localStorage.getItem("operacion_proveedor_id") || "", 
-      libras: "", 
-      bultos: "" 
-    };
-  });
-
-  const [editandoId, setEditandoId] = useState(null);
-
-  // Sincronizar con LocalStorage para que NUNCA se pierda el avance
-  useEffect(() => {
-    localStorage.setItem("operacion_pesadas", JSON.stringify(listaPesadas));
-    localStorage.setItem("operacion_proveedor_id", form.proveedor_id);
-  }, [listaPesadas, form.proveedor_id]);
+  const [listaPesadas, setListaPesadas] = useState(getStoredWeights);
+  const [form, setForm] = useState(() => ({
+    proveedor_id: localStorage.getItem(STORAGE_KEYS.provider) || "",
+    libras: "",
+    bultos: "1",
+  }));
+  const [editingId, setEditingId] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [loadingProviders, setLoadingProviders] = useState(true);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
 
   useEffect(() => {
-    fetchProveedores();
+    localStorage.setItem(STORAGE_KEYS.provider, form.proveedor_id);
+    localStorage.setItem(STORAGE_KEYS.weights, JSON.stringify(listaPesadas));
+  }, [form.proveedor_id, listaPesadas]);
+
+  useEffect(() => {
+    async function loadProviders() {
+      try {
+        const data = await dataService.getProveedores();
+        setProveedores(data);
+      } catch (loadError) {
+        setError(dataService.getReadableError(loadError, "No se pudieron cargar los proveedores."));
+      } finally {
+        setLoadingProviders(false);
+      }
+    }
+
+    loadProviders();
   }, []);
 
-  const fetchProveedores = async () => {
-    try {
-      const data = await dataService.getProveedores();
-      setProveedores(data);
-    } catch (err) {
-      setError("Error de conexión con proveedores.");
+  const totals = useMemo(
+    () =>
+      listaPesadas.reduce(
+        (accumulator, item) => ({
+          libras: accumulator.libras + Number(item.libras || 0),
+          bultos: accumulator.bultos + Number(item.bultos || 0),
+        }),
+        { libras: 0, bultos: 0 }
+      ),
+    [listaPesadas]
+  );
+
+  function resetTransientMessages() {
+    setError("");
+    setSuccess("");
+  }
+
+  function resetEntryInputs() {
+    setForm((current) => ({ ...current, libras: "", bultos: "1" }));
+    setEditingId(null);
+  }
+
+  function handleAddWeight() {
+    resetTransientMessages();
+
+    const libras = Number(form.libras);
+    const bultos = Number(form.bultos || 1);
+
+    if (!libras || libras <= 0) {
+      setError("Ingresa un peso valido para registrar la pesada.");
+      return;
     }
-  };
 
-  const handleAgregarOEditar = () => {
-    if (!form.libras || parseFloat(form.libras) <= 0) return;
+    if (bultos <= 0) {
+      setError("El numero de bultos debe ser mayor que cero.");
+      return;
+    }
 
-    if (editandoId) {
-      setListaPesadas(listaPesadas.map(p => 
-        p.id === editandoId ? { ...p, libras: parseFloat(form.libras), bultos: parseInt(form.bultos) || 1 } : p
-      ));
-      setEditandoId(null);
+    if (editingId) {
+      setListaPesadas((current) =>
+        current.map((item) =>
+          item.id === editingId ? { ...item, libras, bultos } : item
+        )
+      );
     } else {
-      const nueva = { id: Date.now(), libras: parseFloat(form.libras), bultos: parseInt(form.bultos) || 1 };
-      setListaPesadas([nueva, ...listaPesadas]);
+      setListaPesadas((current) => [
+        { id: crypto.randomUUID(), libras, bultos },
+        ...current,
+      ]);
     }
-    setForm({ ...form, libras: "", bultos: "" });
-  };
 
-  const finalizarLote = async () => {
-    if (!form.proveedor_id || listaPesadas.length === 0) return alert("Datos incompletos");
-    
+    resetEntryInputs();
+  }
+
+  function handleEdit(weight) {
+    setEditingId(weight.id);
+    setForm((current) => ({
+      ...current,
+      libras: String(weight.libras),
+      bultos: String(weight.bultos),
+    }));
+    resetTransientMessages();
+  }
+
+  function handleDelete(weightId) {
+    setListaPesadas((current) => current.filter((item) => item.id !== weightId));
+
+    if (editingId === weightId) {
+      resetEntryInputs();
+    }
+  }
+
+  async function finalizeEntry() {
+    resetTransientMessages();
+
+    if (!user?.id) {
+      setError("No hay una sesion valida para registrar el lote.");
+      return;
+    }
+
+    if (!form.proveedor_id) {
+      setError("Selecciona el proveedor del lote.");
+      return;
+    }
+
+    if (listaPesadas.length === 0) {
+      setError("Agrega al menos una pesada antes de cerrar la recepcion.");
+      return;
+    }
+
     setLoading(true);
+
     try {
-      const loteData = {
-        proveedor_id: form.proveedor_id,
-        fecha: new Date().toISOString().split('T')[0] // Trazabilidad temporal
-      };
+      await dataService.guardarEntradaCompleta(
+        { proveedor_id: form.proveedor_id },
+        listaPesadas,
+        user.id
+      );
 
-      // Se envía al servicio para crear el EVENTO en la DB
-      await dataService.guardarEntradaCompleta(loteData, listaPesadas, user.id);
-
-      // Limpiar memoria solo si la DB confirma recepción
-      localStorage.removeItem("operacion_pesadas");
-      localStorage.removeItem("operacion_proveedor_id");
+      localStorage.removeItem(STORAGE_KEYS.provider);
+      localStorage.removeItem(STORAGE_KEYS.weights);
       setListaPesadas([]);
-      setForm({ proveedor_id: "", libras: "", bultos: "" });
-      alert("✅ Lote registrado en el historial de trazabilidad.");
-    } catch (err) {
-      setError("Fallo al registrar evento: " + err.message);
+      setForm({ proveedor_id: "", libras: "", bultos: "1" });
+      setSuccess("Lote registrado correctamente. Ya esta disponible para ahumado.");
+    } catch (saveError) {
+      setError(dataService.getReadableError(saveError, "No se pudo guardar el lote."));
     } finally {
       setLoading(false);
     }
-  };
+  }
 
   return (
-    <div style={s.container}>
-      <header style={s.header}>
-        <div style={s.iconTitle}>
-          <History size={32} color="#38bdf8" />
-          <div>
-            <h2 style={s.title}>REGISTRO DE LOTE (ENTRADA)</h2>
-            <p style={s.subtitle}>Paso 1: Control y pesaje de materia prima</p>
-          </div>
+    <section style={styles.page}>
+      <header style={styles.header}>
+        <div>
+          <p style={styles.eyebrow}>Paso 1</p>
+          <h1 style={styles.title}>Registro de entradas</h1>
+          <p style={styles.subtitle}>
+            Captura las pesadas del lote y deja el producto listo para proceso.
+          </p>
+        </div>
+        <div style={styles.summaryCard}>
+          <Weight size={18} />
+          <span>{totals.libras.toFixed(2)} lbs acumuladas</span>
         </div>
       </header>
 
-      {error && <div style={s.errorBar}><AlertCircle size={18} /> {error}</div>}
+      {error ? <div style={styles.error}>{error}</div> : null}
+      {success ? <div style={styles.success}>{success}</div> : null}
 
-      <div style={s.card}>
-        <label style={s.label}>PROVEEDOR ORIGEN</label>
-        <select 
-          style={s.select}
-          value={form.proveedor_id}
-          onChange={(e) => setForm({...form, proveedor_id: e.target.value})}
-        >
-          <option value="">Seleccionar proveedor...</option>
-          {proveedores.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
-        </select>
+      <div style={styles.grid}>
+        <article style={styles.card}>
+          <h2 style={styles.cardTitle}>Datos del lote</h2>
 
-        <div style={s.row}>
-          <div style={s.inputGroup}>
-            <label style={s.label}>LIBRAS</label>
-            <input 
-              type="number" style={s.input} value={form.libras}
-              onChange={(e) => setForm({...form, libras: e.target.value})}
-              onKeyPress={(e) => e.key === 'Enter' && handleAgregarOEditar()}
-              placeholder="0.00"
-            />
-          </div>
-          <div style={s.inputGroup}>
-            <label style={s.label}>BULTOS</label>
-            <input 
-              type="number" style={s.input} value={form.bultos}
-              onChange={(e) => setForm({...form, bultos: e.target.value})}
-              onKeyPress={(e) => e.key === 'Enter' && handleAgregarOEditar()}
-              placeholder="1"
-            />
-          </div>
-        </div>
+          <label style={styles.label}>Proveedor</label>
+          <select
+            style={styles.field}
+            value={form.proveedor_id}
+            onChange={(event) =>
+              setForm((current) => ({ ...current, proveedor_id: event.target.value }))
+            }
+            disabled={loadingProviders}
+          >
+            <option value="">Selecciona un proveedor</option>
+            {proveedores.map((provider) => (
+              <option key={provider.id} value={provider.id}>
+                {provider.nombre}
+              </option>
+            ))}
+          </select>
 
-        <button onClick={handleAgregarOEditar} style={{...s.btnAdd, background: editandoId ? '#fbbf24' : '#38bdf8'}}>
-          {editandoId ? "GUARDAR CAMBIOS" : "REGISTRAR PESADA"}
-        </button>
-      </div>
-
-      <div style={s.tableCard}>
-        <div style={s.tableHeader}>
-          <span>PESADAS DEL LOTE ACTUAL</span>
-          <span style={s.badge}>{listaPesadas.length} REGISTROS</span>
-        </div>
-        <div style={s.tableBody}>
-          {listaPesadas.map((p, i) => (
-            <div key={p.id} style={s.tableRow}>
-              <span style={s.rowLbs}>{p.libras.toFixed(2)} Lbs</span>
-              <span style={s.rowBlt}>{p.bultos} bulto(s)</span>
-              <div style={s.actions}>
-                <button style={s.btnEdit} onClick={() => { setEditandoId(p.id); setForm({...form, libras: p.libras, bultos: p.bultos})}}><Edit3 size={16}/></button>
-                <button style={s.btnDel} onClick={() => setListaPesadas(listaPesadas.filter(x => x.id !== p.id))}><Trash2 size={16}/></button>
-              </div>
+          <div style={styles.row}>
+            <div>
+              <label style={styles.label}>Libras</label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                style={styles.field}
+                value={form.libras}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, libras: event.target.value }))
+                }
+                placeholder="0.00"
+              />
             </div>
-          ))}
-        </div>
+            <div>
+              <label style={styles.label}>Bultos</label>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                style={styles.field}
+                value={form.bultos}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, bultos: event.target.value }))
+                }
+                placeholder="1"
+              />
+            </div>
+          </div>
+
+          <button type="button" style={styles.primaryButton} onClick={handleAddWeight}>
+            {editingId ? <Pencil size={18} /> : <Plus size={18} />}
+            {editingId ? "Guardar cambios" : "Agregar pesada"}
+          </button>
+        </article>
+
+        <article style={styles.card}>
+          <div style={styles.cardHeader}>
+            <h2 style={styles.cardTitle}>Pesadas del lote</h2>
+            <span style={styles.counter}>{listaPesadas.length} registros</span>
+          </div>
+
+          <div style={styles.weightList}>
+            {listaPesadas.length === 0 ? (
+              <div style={styles.empty}>Todavia no has agregado pesadas a este lote.</div>
+            ) : (
+              listaPesadas.map((item) => (
+                <div key={item.id} style={styles.weightItem}>
+                  <div>
+                    <p style={styles.weightValue}>{Number(item.libras).toFixed(2)} lbs</p>
+                    <p style={styles.weightMeta}>{item.bultos} bultos</p>
+                  </div>
+
+                  <div style={styles.actions}>
+                    <button type="button" style={styles.iconButton} onClick={() => handleEdit(item)}>
+                      <Pencil size={16} />
+                    </button>
+                    <button type="button" style={styles.deleteButton} onClick={() => handleDelete(item.id)}>
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div style={styles.totals}>
+            <div>
+              <span style={styles.totalLabel}>Libras totales</span>
+              <strong>{totals.libras.toFixed(2)}</strong>
+            </div>
+            <div>
+              <span style={styles.totalLabel}>Bultos totales</span>
+              <strong>{totals.bultos}</strong>
+            </div>
+          </div>
+        </article>
       </div>
 
-      <button onClick={finalizarLote} disabled={loading || listaPesadas.length === 0} style={s.btnSave}>
-        {loading ? <Loader2 className="animate-spin" /> : <Save size={20} />}
-        CREAR LOTE Y CERRAR RECEPCIÓN
+      <button type="button" style={styles.finalButton} disabled={loading} onClick={finalizeEntry}>
+        {loading ? <Loader2 size={18} className="spin" /> : <Save size={18} />}
+        Cerrar recepcion y crear lote
       </button>
-    </div>
+    </section>
   );
 }
 
-const s = {
-  container: { maxWidth: '650px', margin: '0 auto', padding: '20px' },
-  header: { marginBottom: '25px' },
-  iconTitle: { display: 'flex', alignItems: 'center', gap: '15px' },
-  title: { fontSize: '22px', fontWeight: '900', color: '#fff' },
-  subtitle: { color: '#64748b', fontSize: '13px' },
-  card: { background: '#111827', padding: '24px', borderRadius: '20px', border: '1px solid #1e293b' },
-  row: { display: 'flex', gap: '15px', marginTop: '15px' },
-  inputGroup: { flex: 1 },
-  label: { fontSize: '11px', fontWeight: '800', color: '#475569', marginBottom: '5px', display: 'block' },
-  input: { width: '100%', background: '#0b1220', border: '1px solid #1e293b', padding: '12px', borderRadius: '10px', color: '#fff' },
-  select: { width: '100%', background: '#0b1220', border: '1px solid #1e293b', padding: '12px', borderRadius: '10px', color: '#fff' },
-  btnAdd: { width: '100%', marginTop: '15px', padding: '12px', borderRadius: '10px', border: 'none', fontWeight: '900', cursor: 'pointer' },
-  tableCard: { marginTop: '20px', background: '#111827', borderRadius: '20px', border: '1px solid #1e293b', overflow: 'hidden' },
-  tableHeader: { padding: '12px 20px', background: '#1e293b', display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 'bold' },
-  badge: { color: '#38bdf8' },
-  tableBody: { padding: '0 20px', maxHeight: '300px', overflowY: 'auto' },
-  tableRow: { display: 'flex', justifyContent: 'space-between', padding: '12px 0', borderBottom: '1px solid #1e293b', alignItems: 'center' },
-  rowLbs: { fontWeight: 'bold', fontSize: '16px', color: '#f8fafc' },
-  rowBlt: { color: '#64748b', fontSize: '13px' },
-  actions: { display: 'flex', gap: '10px' },
-  btnEdit: { background: 'none', border: 'none', color: '#fbbf24', cursor: 'pointer' },
-  btnDel: { background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' },
-  btnSave: { width: '100%', marginTop: '20px', padding: '18px', borderRadius: '15px', background: '#f8fafc', color: '#0f172a', fontWeight: '900', border: 'none', cursor: 'pointer', display: 'flex', justifyContent: 'center', gap: '10px' },
-  errorBar: { background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', padding: '12px', borderRadius: '10px', marginBottom: '15px', border: '1px solid rgba(239, 68, 68, 0.2)', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '10px' }
+const styles = {
+  page: {
+    display: "grid",
+    gap: "20px",
+    paddingBottom: "96px",
+  },
+  header: {
+    display: "flex",
+    justifyContent: "space-between",
+    gap: "16px",
+    alignItems: "flex-start",
+    flexWrap: "wrap",
+  },
+  eyebrow: {
+    color: "#7dd3fc",
+    textTransform: "uppercase",
+    fontWeight: 800,
+    letterSpacing: "0.08em",
+    fontSize: "0.8rem",
+  },
+  title: {
+    margin: "8px 0",
+    color: "#f8fafc",
+    fontSize: "clamp(1.8rem, 3vw, 2.5rem)",
+  },
+  subtitle: {
+    color: "#94a3b8",
+    maxWidth: "620px",
+  },
+  summaryCard: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "10px",
+    padding: "12px 16px",
+    borderRadius: "16px",
+    background: "rgba(15, 23, 42, 0.84)",
+    border: "1px solid rgba(148, 163, 184, 0.12)",
+    color: "#cbd5e1",
+    fontWeight: 700,
+  },
+  error: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+    padding: "14px 16px",
+    borderRadius: "16px",
+    background: "rgba(127, 29, 29, 0.3)",
+    color: "#fecaca",
+    border: "1px solid rgba(248, 113, 113, 0.22)",
+  },
+  success: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+    padding: "14px 16px",
+    borderRadius: "16px",
+    background: "rgba(20, 83, 45, 0.3)",
+    color: "#bbf7d0",
+    border: "1px solid rgba(74, 222, 128, 0.24)",
+  },
+  grid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+    gap: "16px",
+  },
+  card: {
+    display: "grid",
+    gap: "16px",
+    padding: "24px",
+    borderRadius: "24px",
+    background: "rgba(15, 23, 42, 0.88)",
+    border: "1px solid rgba(148, 163, 184, 0.12)",
+  },
+  cardHeader: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "12px",
+  },
+  cardTitle: {
+    margin: 0,
+    color: "#f8fafc",
+    fontSize: "1.1rem",
+  },
+  label: {
+    display: "block",
+    marginBottom: "8px",
+    color: "#cbd5e1",
+    fontWeight: 700,
+    fontSize: "0.88rem",
+  },
+  field: {
+    width: "100%",
+    boxSizing: "border-box",
+    padding: "14px 16px",
+    borderRadius: "16px",
+    border: "1px solid rgba(148, 163, 184, 0.16)",
+    background: "rgba(2, 6, 23, 0.56)",
+    color: "#f8fafc",
+    outline: "none",
+  },
+  row: {
+    display: "grid",
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    gap: "12px",
+  },
+  primaryButton: {
+    display: "inline-flex",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: "8px",
+    padding: "14px 16px",
+    borderRadius: "16px",
+    border: "none",
+    background: "linear-gradient(135deg, #0ea5e9, #22c55e)",
+    color: "#03121f",
+    fontWeight: 800,
+    cursor: "pointer",
+  },
+  counter: {
+    padding: "8px 10px",
+    borderRadius: "999px",
+    background: "rgba(56, 189, 248, 0.12)",
+    color: "#7dd3fc",
+    fontSize: "0.75rem",
+    fontWeight: 800,
+  },
+  weightList: {
+    display: "grid",
+    gap: "12px",
+    maxHeight: "420px",
+    overflow: "auto",
+  },
+  weightItem: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "12px",
+    padding: "16px",
+    borderRadius: "18px",
+    background: "rgba(30, 41, 59, 0.55)",
+    border: "1px solid rgba(148, 163, 184, 0.08)",
+  },
+  weightValue: {
+    margin: 0,
+    color: "#f8fafc",
+    fontWeight: 800,
+  },
+  weightMeta: {
+    marginTop: "6px",
+    color: "#94a3b8",
+  },
+  actions: {
+    display: "flex",
+    gap: "8px",
+  },
+  iconButton: {
+    width: "38px",
+    height: "38px",
+    display: "grid",
+    placeItems: "center",
+    borderRadius: "12px",
+    border: "none",
+    background: "rgba(56, 189, 248, 0.16)",
+    color: "#7dd3fc",
+    cursor: "pointer",
+  },
+  deleteButton: {
+    width: "38px",
+    height: "38px",
+    display: "grid",
+    placeItems: "center",
+    borderRadius: "12px",
+    border: "none",
+    background: "rgba(239, 68, 68, 0.16)",
+    color: "#fca5a5",
+    cursor: "pointer",
+  },
+  totals: {
+    display: "grid",
+    gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+    gap: "12px",
+    padding: "14px 16px",
+    borderRadius: "18px",
+    background: "rgba(2, 6, 23, 0.45)",
+  },
+  totalLabel: {
+    display: "block",
+    marginBottom: "6px",
+    color: "#94a3b8",
+    fontSize: "0.8rem",
+  },
+  empty: {
+    padding: "24px",
+    borderRadius: "16px",
+    background: "rgba(30, 41, 59, 0.35)",
+    color: "#94a3b8",
+    textAlign: "center",
+  },
+  finalButton: {
+    display: "inline-flex",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: "10px",
+    padding: "16px 20px",
+    borderRadius: "18px",
+    border: "none",
+    background: "#f8fafc",
+    color: "#0f172a",
+    fontWeight: 900,
+    cursor: "pointer",
+  },
 };

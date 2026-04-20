@@ -1,151 +1,191 @@
 import { useState } from "react";
-import { supabase } from "../lib/supabase";
+import { KeyRound, Loader2, Mail } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { supabase } from "../lib/supabase";
 
 export default function Login() {
+  const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const navigate = useNavigate();
 
-  const handleLogin = async (e) => {
-    e.preventDefault(); // Evita que la página se recargue
+  async function handleLogin(event) {
+    event.preventDefault();
     setLoading(true);
     setErrorMsg("");
 
     try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
 
-      if (error) throw error;
-      navigate("/");
+      if (error) {
+        throw error;
+      }
+
+      navigate("/", { replace: true });
     } catch (error) {
-      // Traducimos errores comunes para el usuario
-      const message = error.message === "Invalid login credentials" 
-        ? "Correo o contraseña incorrectos" 
-        : error.message;
-      setErrorMsg(message);
+      setErrorMsg(
+        error.message === "Invalid login credentials"
+          ? "Correo o contrasena incorrectos."
+          : error.message
+      );
     } finally {
       setLoading(false);
     }
-  };
+  }
 
   return (
-    <div style={s.container}>
-      <form onSubmit={handleLogin} style={s.card}>
-        <div style={s.header}>
-          <h1 style={s.title}>LSR SYSTEM</h1>
-          <p style={s.subtitle}>Ingresa tus credenciales para continuar</p>
+    <main style={styles.page}>
+      <section style={styles.hero}>
+        <div style={styles.copy}>
+          <p style={styles.eyebrow}>LSR System</p>
+          <h1 style={styles.title}>Control operativo para acopio, humo y repeso</h1>
+          <p style={styles.text}>
+            Inicia sesion para continuar con el seguimiento del producto y la trazabilidad del lote.
+          </p>
         </div>
 
-        {errorMsg && <div style={s.errorBadge}>{errorMsg}</div>}
+        <form style={styles.card} onSubmit={handleLogin}>
+          <div>
+            <h2 style={styles.cardTitle}>Iniciar sesion</h2>
+            <p style={styles.cardText}>Usa tus credenciales de trabajo para entrar.</p>
+          </div>
 
-        <div style={s.inputGroup}>
-          <label style={s.label}>Correo Electrónico</label>
-          <input
-            type="email"
-            required
-            placeholder="ejemplo@correo.com"
-            style={s.input}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </div>
+          {errorMsg ? <div style={styles.error}>{errorMsg}</div> : null}
 
-        <div style={s.inputGroup}>
-          <label style={s.label}>Contraseña</label>
-          <input
-            type="password"
-            required
-            placeholder="••••••••"
-            style={s.input}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </div>
+          <label style={styles.label}>Correo</label>
+          <div style={styles.fieldWrap}>
+            <Mail size={18} color="#94a3b8" />
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="usuario@empresa.com"
+              style={styles.field}
+            />
+          </div>
 
-        <button type="submit" disabled={loading} style={loading ? s.buttonDisabled : s.button}>
-          {loading ? "Verificando..." : "Iniciar Sesión"}
-        </button>
+          <label style={styles.label}>Contrasena</label>
+          <div style={styles.fieldWrap}>
+            <KeyRound size={18} color="#94a3b8" />
+            <input
+              type="password"
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Ingresa tu contrasena"
+              style={styles.field}
+            />
+          </div>
 
-        <p style={s.footerText}>Sistema de Gestión de Acopio v1.0</p>
-      </form>
-    </div>
+          <button type="submit" style={styles.button} disabled={loading}>
+            {loading ? <Loader2 size={18} className="spin" /> : null}
+            {loading ? "Verificando..." : "Entrar al sistema"}
+          </button>
+        </form>
+      </section>
+    </main>
   );
 }
 
-const s = {
-  container: {
-    height: "100vh",
-    display: "flex",
-    justifyContent: "center",
+const styles = {
+  page: {
+    minHeight: "100vh",
+    display: "grid",
+    placeItems: "center",
+    padding: "24px",
+    background:
+      "radial-gradient(circle at top left, rgba(56, 189, 248, 0.18), transparent 30%), #07111f",
+  },
+  hero: {
+    width: "min(1080px, 100%)",
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1.1fr) minmax(320px, 420px)",
+    gap: "24px",
     alignItems: "center",
-    background: "#0b1220", // Fondo oscuro profundo
-    fontFamily: "'Inter', sans-serif",
+  },
+  copy: {
+    padding: "24px",
+  },
+  eyebrow: {
+    color: "#7dd3fc",
+    textTransform: "uppercase",
+    letterSpacing: "0.08em",
+    fontWeight: 800,
+    fontSize: "0.8rem",
+  },
+  title: {
+    margin: "10px 0 12px",
+    color: "#f8fafc",
+    fontSize: "clamp(2rem, 4vw, 3.4rem)",
+    lineHeight: 1.05,
+  },
+  text: {
+    maxWidth: "560px",
+    color: "#cbd5e1",
+    fontSize: "1rem",
   },
   card: {
-    width: "100%",
-    maxHeight: "500px",
-    maxWidth: "400px",
-    padding: "40px",
-    background: "#111827", // Gris azulado oscuro
-    borderRadius: "16px",
-    boxShadow: "0 10px 25px rgba(0,0,0,0.5)",
-    border: "1px solid #1f2937",
-    display: "flex",
-    flexDirection: "column",
-    gap: "20px",
+    display: "grid",
+    gap: "12px",
+    padding: "28px",
+    borderRadius: "28px",
+    background: "rgba(15, 23, 42, 0.92)",
+    border: "1px solid rgba(148, 163, 184, 0.14)",
+    boxShadow: "0 24px 60px rgba(2, 6, 23, 0.35)",
   },
-  header: { textAlign: "center", marginBottom: "10px" },
-  title: { color: "#38bdf8", fontSize: "28px", fontWeight: "800", letterSpacing: "1px" },
-  subtitle: { color: "#94a3b8", fontSize: "14px", marginTop: "5px" },
-  inputGroup: { display: "flex", flexDirection: "column", gap: "8px" },
-  label: { color: "#e2e8f0", fontSize: "14px", fontWeight: "500" },
-  input: {
-    padding: "12px",
-    background: "#1f2937",
-    border: "1px solid #374151",
-    borderRadius: "8px",
-    color: "#fff",
-    fontSize: "15px",
+  cardTitle: {
+    margin: 0,
+    color: "#f8fafc",
+  },
+  cardText: {
+    marginTop: "6px",
+    color: "#94a3b8",
+  },
+  error: {
+    padding: "12px 14px",
+    borderRadius: "14px",
+    background: "rgba(127, 29, 29, 0.32)",
+    color: "#fecaca",
+    border: "1px solid rgba(248, 113, 113, 0.24)",
+  },
+  label: {
+    color: "#cbd5e1",
+    fontWeight: 700,
+    fontSize: "0.92rem",
+    marginTop: "4px",
+  },
+  fieldWrap: {
+    display: "grid",
+    gridTemplateColumns: "auto 1fr",
+    gap: "10px",
+    alignItems: "center",
+    padding: "0 14px",
+    borderRadius: "16px",
+    border: "1px solid rgba(148, 163, 184, 0.16)",
+    background: "rgba(2, 6, 23, 0.56)",
+  },
+  field: {
+    width: "100%",
+    padding: "14px 0",
+    border: "none",
     outline: "none",
-    transition: "border 0.2s",
+    background: "transparent",
+    color: "#f8fafc",
   },
   button: {
-    padding: "12px",
-    background: "#38bdf8",
-    color: "#0b1220",
+    display: "inline-flex",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: "8px",
+    marginTop: "8px",
+    padding: "14px 16px",
+    borderRadius: "16px",
     border: "none",
-    borderRadius: "8px",
-    fontSize: "16px",
-    fontWeight: "700",
+    background: "linear-gradient(135deg, #38bdf8, #22c55e)",
+    color: "#03121f",
+    fontWeight: 900,
     cursor: "pointer",
-    marginTop: "10px",
-    transition: "transform 0.1s, opacity 0.2s",
   },
-  buttonDisabled: {
-    padding: "12px",
-    background: "#1e293b",
-    color: "#64748b",
-    border: "none",
-    borderRadius: "8px",
-    marginTop: "10px",
-    cursor: "not-allowed",
-  },
-  errorBadge: {
-    background: "rgba(239, 68, 68, 0.1)",
-    border: "1px solid #ef4444",
-    color: "#f87171",
-    padding: "10px",
-    borderRadius: "8px",
-    fontSize: "13px",
-    textAlign: "center",
-  },
-  footerText: {
-    textAlign: "center",
-    color: "#4b5563",
-    fontSize: "12px",
-    marginTop: "10px"
-  }
 };

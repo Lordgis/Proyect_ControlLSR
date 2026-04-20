@@ -1,267 +1,534 @@
-import { useEffect, useState, useCallback } from "react";
-import { dataService } from "../services/dataService";
+import { useCallback, useEffect, useState } from "react";
+import { Activity, Eye, Flame, Loader2, Package, Percent, UserRound, X } from "lucide-react";
 import { supabase } from "../lib/supabase";
-import { 
-  TrendingUp, Package, Users, History, 
-  ShieldCheck, Loader2, AlertCircle, Eye, X, Clock, 
-  User as UserIcon, Flame, ArrowRightLeft, Percent 
-} from "lucide-react";
+import { dataService } from "../services/dataService";
 
-export default function Dashboard({ session }) {
-  const [user, setUser] = useState(null);
-  const [stats, setStats] = useState({ libras: 0, bultos: 0, conteo: 0, proveedores: 0, mermaGlobal: 0 });
+function formatDate(value) {
+  return new Date(value).toLocaleDateString("es-GT", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function formatTime(value) {
+  return new Date(value).toLocaleTimeString("es-GT", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export default function Dashboard({ session, userProfile }) {
+  const [stats, setStats] = useState({
+    totalLbsHoy: 0,
+    totalBltHoy: 0,
+    countHoy: 0,
+    lotesEnHumo: 0,
+    proveedoresActivos: 0,
+    mermaPromedio: "0.0",
+  });
   const [recentEntradas, setRecentEntradas] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  // Estados para el Modal de Auditoría y Trazabilidad
   const [selectedLote, setSelectedLote] = useState(null);
   const [pesadasDetalle, setPesadasDetalle] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [loadingDetalle, setLoadingDetalle] = useState(false);
+  const [error, setError] = useState("");
 
-  const loadAllData = useCallback(async () => {
+  const loadDashboard = useCallback(async () => {
     try {
-      if (!session?.user?.id) return;
-      
-      const [perfil, resumen, totalProvs, historial] = await Promise.all([
-        dataService.getProfile(session.user.id),
+      const [summary, history] = await Promise.all([
         dataService.getDashboardStats(),
-        dataService.getProveedoresCount(),
-        dataService.getHistorialReciente(10)
+        dataService.getHistorialReciente(8),
       ]);
 
-      setUser(perfil);
-      setStats({
-        libras: resumen.totalLbsHoy || 0,
-        bultos: resumen.totalBltHoy || 0,
-        conteo: resumen.countHoy || 0,
-        proveedores: totalProvs || 0,
-        mermaGlobal: resumen.mermaPromedio || 0
-      });
-      setRecentEntradas(historial);
-      setError(null);
-    } catch (err) {
-      console.error("Error en Dashboard:", err);
-      setError("Error de sincronización con la base de datos.");
+      setStats(summary);
+      setRecentEntradas(history);
+      setError("");
+    } catch (loadError) {
+      setError(dataService.getReadableError(loadError, "No se pudo cargar el panel."));
     } finally {
       setLoading(false);
     }
-  }, [session]);
+  }, []);
 
   useEffect(() => {
-    loadAllData();
-    const channel = supabase.channel('cambios-operativos')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'entradas' }, () => loadAllData())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'procesos_humo' }, () => loadAllData())
+    loadDashboard();
+
+    const channel = supabase
+      .channel("dashboard-sync")
+      .on("postgres_changes", { event: "*", schema: "public", table: "entradas" }, loadDashboard)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "procesos_humo" },
+        loadDashboard
+      )
       .subscribe();
 
-    return () => { supabase.removeChannel(channel); };
-  }, [loadAllData]);
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadDashboard]);
 
-  const verDetallesPesadas = async (lote) => {
-    setSelectedLote(lote);
+  async function openTraceability(entry) {
+    setSelectedLote(entry);
     setLoadingDetalle(true);
+
     try {
-      const { data, error } = await dataService.getDetallePesadas(lote.id);
-      if (error) throw error;
-      setPesadasDetalle(data || []);
-    } catch (err) {
-      console.error(err);
-      alert("Error al cargar auditoría local");
+      const details = await dataService.getDetallePesadas(entry.id);
+      setPesadasDetalle(details);
+    } catch (detailError) {
+      setPesadasDetalle([]);
+      setError(
+        dataService.getReadableError(detailError, "No se pudo cargar el detalle del lote.")
+      );
     } finally {
       setLoadingDetalle(false);
     }
-  };
+  }
 
-  const formatTime12h = (dateString) => {
-    return new Date(dateString).toLocaleTimeString('en-US', {
-      hour: '2-digit', minute: '2-digit', hour12: true
-    });
-  };
-
-  if (loading) return (
-    <div style={s.center}>
-      <Loader2 className="animate-spin" size={40} color="#38bdf8" />
-    </div>
-  );
+  if (loading) {
+    return (
+      <div style={styles.centered}>
+        <Loader2 size={36} color="#38bdf8" className="spin" />
+      </div>
+    );
+  }
 
   return (
-    <div style={s.main}>
-      <header style={s.header}>
-        <div style={s.welcomeBox}>
-          <h2 style={s.welcomeText}>Panel de Control</h2>
-          <p style={s.subtitle}>Operando como <span style={s.userName}>{user?.nombre}</span></p>
+    <section style={styles.page}>
+      <header style={styles.hero}>
+        <div>
+          <p style={styles.eyebrow}>Resumen operativo</p>
+          <h1 style={styles.title}>Control de acopio y produccion</h1>
+          <p style={styles.subtitle}>
+            Usuario actual: <strong>{userProfile?.nombre || session?.user?.email}</strong>
+          </p>
         </div>
-        <div style={user?.rol === 'admin' ? s.adminBadge : s.workerBadge}>
-          <ShieldCheck size={14} /> <span>{user?.rol?.toUpperCase()}</span>
+        <div style={styles.heroBadge}>
+          <UserRound size={18} />
+          {(userProfile?.rol || "trabajador").toUpperCase()}
         </div>
       </header>
 
-      {/* KPI GRID: Ahora con enfoque en Merma y Proceso */}
-      <div style={s.statsGrid}>
-        <StatCard icon={<TrendingUp size={22} color="#10b981" />} label="Lbs Entradas" value={stats.libras.toFixed(1)} color="#10b981" />
-        <StatCard icon={<Flame size={22} color="#f59e0b" />} label="En Humo" value={stats.bultos} color="#f59e0b" />
-        <StatCard icon={<Percent size={22} color="#ef4444" />} label="Merma Prom." value={`${stats.mermaGlobal}%`} color="#ef4444" />
-        <StatCard icon={<History size={22} color="#38bdf8" />} label="Lotes Hoy" value={stats.conteo} color="#38bdf8" />
+      {error ? <div style={styles.error}>{error}</div> : null}
+
+      <div style={styles.kpiGrid}>
+        <MetricCard icon={<Package size={18} />} label="Libras recibidas hoy" value={stats.totalLbsHoy.toFixed(2)} />
+        <MetricCard icon={<Activity size={18} />} label="Bultos procesados hoy" value={String(stats.totalBltHoy)} />
+        <MetricCard icon={<Flame size={18} />} label="Procesos en humo" value={String(stats.lotesEnHumo)} />
+        <MetricCard icon={<Percent size={18} />} label="Merma promedio" value={`${stats.mermaPromedio}%`} />
       </div>
 
-      <div style={s.activityCard}>
-        <h3 style={s.cardTitle}>Trazabilidad de Producción</h3>
-        <div style={s.divider} />
-        <div style={s.listContainer}>
-          {recentEntradas.map((item) => (
-            <div key={item.id} style={s.listItem}>
-              <div style={{flex: 1}}>
-                <p style={s.itemProvider}>{item.proveedores?.nombre}</p>
-                <div style={s.statusFlex}>
-                   <span style={item.estado === 'humo' ? s.badgeHumo : s.badgeEntrada}>
-                     {item.estado === 'humo' ? 'EN AHUMADO' : 'RECIBIDO'}
-                   </span>
-                   <p style={s.itemDate}>{new Date(item.fecha).toLocaleDateString()}</p>
-                </div>
-              </div>
-              <div style={s.itemStats}>
-                <div style={{textAlign: 'right'}}>
-                  <p style={s.itemLbs}>{item.total_libras} <small>Lbs</small></p>
-                  {item.merma && <p style={s.itemMerma}>-{item.merma}% merma</p>}
-                </div>
-                <button onClick={() => verDetallesPesadas(item)} style={s.btnView}>
-                  <Eye size={18} />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* MODAL DE AUDITORÍA: ENTRADA -> HUMO -> REPESO -> MERMA */}
-      {selectedLote && (
-        <div style={s.overlay}>
-          <div style={s.modal}>
-            <div style={s.modalHeader}>
-              <div>
-                <h4 style={{margin:0, color: '#fff'}}>Expediente de Lote</h4>
-                <p style={{margin:0, fontSize:11, color:'#38bdf8'}}>ID: #{selectedLote.id.toString().slice(-5)}</p>
-              </div>
-              <button onClick={() => setSelectedLote(null)} style={s.btnClose}><X size={20}/></button>
-            </div>
-            
-            <div style={s.modalBody}>
-              {loadingDetalle ? (
-                <div style={s.center}><Loader2 className="animate-spin" color="#38bdf8" /></div>
-              ) : (
-                <>
-                  <div style={s.auditInfoCard}>
-                    <div style={s.auditRow}><UserIcon size={14}/> <span>Registró: <b>{pesadasDetalle[0]?.entradas?.usuarios?.nombre}</b></span></div>
-                    <div style={s.auditRow}><Clock size={14}/> <span>Entrada: {formatTime12h(selectedLote.created_at)}</span></div>
-                  </div>
-
-                  {/* SECCIÓN DE REPESO Y MERMA (VALOR DEL NEGOCIO) */}
-                  <div style={s.mermaCard}>
-                    <div style={s.mermaHeader}>
-                      <ArrowRightLeft size={16} /> <span>CÁLCULO DE RENDIMIENTO</span>
-                    </div>
-                    <div style={s.mermaGrid}>
-                       <div style={s.mermaBox}>
-                         <label>PESO INICIAL</label>
-                         <p>{selectedLote.total_libras} Lbs</p>
-                       </div>
-                       <div style={s.mermaBox}>
-                         <label>REPESO (SALIDA)</label>
-                         <p style={{color: '#10b981'}}>{pesadasDetalle[0]?.entradas?.procesos_humo?.libras_salida || '---'} Lbs</p>
-                       </div>
-                       <div style={s.mermaBox}>
-                         <label>MERMA</label>
-                         <p style={{color: '#ef4444'}}>{pesadasDetalle[0]?.entradas?.procesos_humo?.merma_calculada || '0'}%</p>
-                       </div>
-                    </div>
-                  </div>
-
-                  <div style={s.timeline}>
-                    <p style={s.sectionTitle}>PESADAS INDIVIDUALES</p>
-                    {pesadasDetalle.map((p, idx) => (
-                      <div key={p.id} style={s.pesadaItem}>
-                        <div style={s.pesadaMain}>
-                          <span style={s.badgeIdx}>{idx + 1}</span>
-                          <div>
-                            <p style={s.pesadaLbs}>{p.libras.toFixed(2)} Lbs</p>
-                            <p style={s.pesadaTime}>{formatTime12h(p.created_at)}</p>
-                          </div>
-                        </div>
-                        <span style={s.pesadaBultos}>{p.bultos} bulto(s)</span>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
+      <div style={styles.contentGrid}>
+        <article style={styles.card}>
+          <div style={styles.cardHeader}>
+            <div>
+              <h2 style={styles.cardTitle}>Trazabilidad reciente</h2>
+              <p style={styles.cardText}>Ultimos lotes registrados con su proceso real en Supabase.</p>
             </div>
           </div>
-        </div>
-      )}
-    </div>
-  );
-}
 
-function StatCard({ icon, label, value, color }) {
-  return (
-    <div style={s.statCard}>
-      <div style={{...s.statIcon, backgroundColor: `${color}15`}}>{icon}</div>
-      <div>
-        <p style={s.statLabel}>{label}</p>
-        <h3 style={s.statValue}>{value}</h3>
+          <div style={styles.list}>
+            {recentEntradas.length === 0 ? (
+              <div style={styles.emptyState}>No hay movimientos recientes para mostrar.</div>
+            ) : (
+              recentEntradas.map((entry) => {
+                const process = Array.isArray(entry.procesos_humo)
+                  ? entry.procesos_humo[0]
+                  : entry.procesos_humo;
+                const stageLabel = dataService.getEntryStageLabel(entry);
+
+                return (
+                  <div key={entry.id} style={styles.row}>
+                    <div>
+                      <p style={styles.rowTitle}>{entry.proveedores?.nombre || "Sin proveedor"}</p>
+                      <p style={styles.rowMeta}>
+                        {formatDate(entry.fecha)} · {entry.total_libras} lbs · {entry.total_bultos} bultos
+                      </p>
+                    </div>
+
+                    <div style={styles.rowActions}>
+                      <span style={getStatusStyle(stageLabel)}>{stageLabel}</span>
+                      {process?.merma_porcentaje ? (
+                        <span style={styles.mermaChip}>{process.merma_porcentaje}%</span>
+                      ) : null}
+                      <button type="button" style={styles.actionButton} onClick={() => openTraceability(entry)}>
+                        <Eye size={16} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </article>
+
+        <article style={styles.card}>
+          <h2 style={styles.cardTitle}>Salud del flujo</h2>
+          <p style={styles.cardText}>
+            El tablero ya diferencia el estado de la entrada (`abierta/cerrada`) del estado del proceso (`en_proceso/finalizado/alerta_merma`).
+          </p>
+          <div style={styles.flowList}>
+            <div style={styles.flowItem}>1. Entrada registra el lote y deja inventario disponible.</div>
+            <div style={styles.flowItem}>2. Ahumado crea un registro en `procesos_humo` con ahumador asignado.</div>
+            <div style={styles.flowItem}>3. Repeso guarda regreso, piezas y merma porcentual.</div>
+            <div style={styles.flowItem}>4. Dashboard resume trazabilidad y rendimiento real.</div>
+          </div>
+        </article>
       </div>
+
+      {selectedLote ? (
+        <div style={styles.overlay}>
+          <div style={styles.modal}>
+            <div style={styles.modalHeader}>
+              <div>
+                <h3 style={styles.modalTitle}>Detalle del lote</h3>
+                <p style={styles.modalText}>
+                  {selectedLote.proveedores?.nombre || "Proveedor no disponible"}
+                </p>
+              </div>
+              <button type="button" style={styles.closeButton} onClick={() => setSelectedLote(null)}>
+                <X size={18} />
+              </button>
+            </div>
+
+            {loadingDetalle ? (
+              <div style={styles.centered}>
+                <Loader2 size={28} color="#38bdf8" className="spin" />
+              </div>
+            ) : (
+              <>
+                <div style={styles.modalSummary}>
+                  <div>
+                    <span style={styles.summaryLabel}>Entrada</span>
+                    <strong>{selectedLote.total_libras} lbs</strong>
+                  </div>
+                  <div>
+                    <span style={styles.summaryLabel}>Estado</span>
+                    <strong>{dataService.getEntryStageLabel(selectedLote)}</strong>
+                  </div>
+                  <div>
+                    <span style={styles.summaryLabel}>Fecha</span>
+                    <strong>{formatDate(selectedLote.fecha)}</strong>
+                  </div>
+                </div>
+
+                <div style={styles.modalList}>
+                  {pesadasDetalle.length === 0 ? (
+                    <div style={styles.emptyState}>No hay pesadas detalladas para este lote.</div>
+                  ) : (
+                    pesadasDetalle.map((detail, index) => (
+                      <div key={detail.id} style={styles.modalRow}>
+                        <div>
+                          <p style={styles.rowTitle}>Pesada #{index + 1}</p>
+                          <p style={styles.rowMeta}>{formatTime(detail.created_at)}</p>
+                        </div>
+                        <div style={styles.modalNumbers}>
+                          <strong>{Number(detail.libras).toFixed(2)} lbs</strong>
+                          <span>{detail.bultos} bultos</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function MetricCard({ icon, label, value }) {
+  return (
+    <div style={styles.metricCard}>
+      <div style={styles.metricIcon}>{icon}</div>
+      <span style={styles.metricLabel}>{label}</span>
+      <strong style={styles.metricValue}>{value}</strong>
     </div>
   );
 }
 
-const s = {
-  main: { flex: 1, padding: "30px", color: "#f8fafc" },
-  center: { height: "150px", display: "flex", justifyContent: "center", alignItems: "center" },
-  header: { display: "flex", justifyContent: "space-between", marginBottom: "30px" },
-  welcomeBox: { display: "flex", flexDirection: "column" },
-  welcomeText: { fontSize: "28px", fontWeight: "900", margin: 0 },
-  subtitle: { color: "#94a3b8", margin: 0 },
-  userName: { color: "#38bdf8", fontWeight: "700" },
-  adminBadge: { background: "rgba(56, 189, 248, 0.1)", color: "#38bdf8", padding: "6px 12px", borderRadius: "8px", fontSize: "11px", fontWeight: "800", display: "flex", alignItems: "center", gap: "5px" },
-  workerBadge: { background: "#1e293b", color: "#94a3b8", padding: "6px 12px", borderRadius: "8px", fontSize: "11px", fontWeight: "800", display: "flex", alignItems: "center", gap: "5px" },
-  statsGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "20px", marginBottom: "30px" },
-  statCard: { background: "#111827", padding: "20px", borderRadius: "20px", border: "1px solid #1e293b", display: "flex", alignItems: "center", gap: "15px" },
-  statIcon: { padding: "10px", borderRadius: "12px" },
-  statLabel: { color: "#64748b", fontSize: "11px", fontWeight: "700", margin: 0 },
-  statValue: { fontSize: "20px", fontWeight: "900", margin: 0 },
-  activityCard: { background: "#111827", padding: "25px", borderRadius: "25px", border: "1px solid #1e293b" },
-  cardTitle: { fontSize: "17px", fontWeight: "800", margin: 0 },
-  divider: { height: "1px", background: "#1e293b", margin: "15px 0" },
-  listContainer: { display: "flex", flexDirection: "column", gap: "12px" },
-  listItem: { display: "flex", justifyContent: "space-between", padding: "14px", borderRadius: "16px", background: "#1e293b50", alignItems: 'center', border: '1px solid transparent', transition: '0.3s' },
-  statusFlex: { display: 'flex', alignItems: 'center', gap: '10px', marginTop: '4px' },
-  badgeEntrada: { fontSize: '9px', background: '#10b98115', color: '#10b981', padding: '2px 8px', borderRadius: '4px', fontWeight: 'bold' },
-  badgeHumo: { fontSize: '9px', background: '#f59e0b15', color: '#f59e0b', padding: '2px 8px', borderRadius: '4px', fontWeight: 'bold' },
-  itemProvider: { margin: 0, fontWeight: "700", color: "#f1f5f9", fontSize: '15px' },
-  itemDate: { margin: 0, fontSize: "10px", color: "#64748b" },
-  itemStats: { display: 'flex', alignItems: 'center', gap: '15px' },
-  itemLbs: { margin: 0, fontWeight: "800", color: "#38bdf8", fontSize: '16px' },
-  itemMerma: { margin: 0, fontSize: '10px', color: '#ef4444', fontWeight: 'bold' },
-  btnView: { background: '#1e293b', border: 'none', color: '#38bdf8', padding: '10px', borderRadius: '12px', cursor: 'pointer' },
-  
-  // Estilos del Modal y Merma
-  overlay: { position: 'fixed', top:0, left:0, right:0, bottom:0, background:'rgba(0,0,0,0.85)', display:'flex', justifyContent:'center', alignItems:'center', zIndex:1000, backdropFilter: 'blur(4px)' },
-  modal: { background: '#111827', width: '90%', maxWidth: '420px', borderRadius: '30px', border: '1px solid #1e293b', overflow:'hidden' },
-  modalHeader: { padding: '20px', background: '#1e293b', display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
-  modalBody: { padding: '20px' },
-  auditInfoCard: { background: '#0b1220', padding: '15px', borderRadius: '15px', marginBottom: '15px', display: 'flex', flexDirection: 'column', gap: '6px' },
-  auditRow: { display: 'flex', alignItems: 'center', gap: '10px', fontSize: '12px', color: '#94a3b8' },
-  mermaCard: { background: '#0b1220', borderRadius: '20px', padding: '15px', border: '1px solid #1e293b', marginBottom: '20px' },
-  mermaHeader: { fontSize: '11px', fontWeight: 'bold', color: '#64748b', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' },
-  mermaGrid: { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' },
-  mermaBox: { textAlign: 'center' },
-  sectionTitle: { fontSize: '11px', fontWeight: 'bold', color: '#475569', marginBottom: '10px', letterSpacing: '1px' },
-  timeline: { maxHeight: '250px', overflowY: 'auto' },
-  pesadaItem: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 0', borderBottom: '1px solid #1e293b' },
-  pesadaMain: { display: 'flex', alignItems: 'center', gap: '12px' },
-  badgeIdx: { background: '#1e293b', color: '#38bdf8', width: '24px', height: '24px', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '8px', fontSize: '10px', fontWeight: 'bold' },
-  pesadaLbs: { margin: 0, fontWeight: '700', color: '#f1f5f9' },
-  pesadaTime: { margin: 0, fontSize: '10px', color: '#64748b' },
-  pesadaBultos: { color: '#94a3b8', fontSize: '12px' },
-  btnClose: { background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }
+function getStatusStyle(status) {
+  const base = { ...styles.statusChip };
+
+  if (status === "Abierta") {
+    return { ...base, color: "#7dd3fc", background: "rgba(56, 189, 248, 0.16)" };
+  }
+
+  if (status === "En ahumado") {
+    return { ...base, color: "#fdba74", background: "rgba(249, 115, 22, 0.18)" };
+  }
+
+  if (status === "Repesado" || status === "Cerrada") {
+    return { ...base, color: "#86efac", background: "rgba(34, 197, 94, 0.18)" };
+  }
+
+  if (status === "Alerta merma") {
+    return { ...base, color: "#fca5a5", background: "rgba(239, 68, 68, 0.18)" };
+  }
+
+  return base;
+}
+
+const styles = {
+  page: {
+    display: "grid",
+    gap: "24px",
+    paddingBottom: "96px",
+  },
+  hero: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    gap: "16px",
+    padding: "28px",
+    borderRadius: "28px",
+    background: "linear-gradient(145deg, rgba(14, 165, 233, 0.16), rgba(15, 23, 42, 0.92))",
+    border: "1px solid rgba(56, 189, 248, 0.18)",
+  },
+  eyebrow: {
+    textTransform: "uppercase",
+    letterSpacing: "0.08em",
+    color: "#7dd3fc",
+    fontSize: "0.8rem",
+    fontWeight: 800,
+  },
+  title: {
+    margin: "8px 0",
+    fontSize: "clamp(1.8rem, 3vw, 2.8rem)",
+    color: "#f8fafc",
+  },
+  subtitle: {
+    color: "#cbd5e1",
+    maxWidth: "640px",
+  },
+  heroBadge: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "8px",
+    padding: "10px 14px",
+    borderRadius: "999px",
+    background: "rgba(15, 23, 42, 0.64)",
+    border: "1px solid rgba(148, 163, 184, 0.14)",
+    fontWeight: 800,
+  },
+  error: {
+    padding: "14px 16px",
+    borderRadius: "16px",
+    background: "rgba(127, 29, 29, 0.32)",
+    color: "#fecaca",
+    border: "1px solid rgba(248, 113, 113, 0.24)",
+  },
+  kpiGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+    gap: "16px",
+  },
+  metricCard: {
+    display: "grid",
+    gap: "10px",
+    padding: "22px",
+    borderRadius: "24px",
+    background: "rgba(15, 23, 42, 0.9)",
+    border: "1px solid rgba(148, 163, 184, 0.12)",
+  },
+  metricIcon: {
+    width: "40px",
+    height: "40px",
+    display: "grid",
+    placeItems: "center",
+    borderRadius: "14px",
+    background: "rgba(56, 189, 248, 0.12)",
+    color: "#7dd3fc",
+  },
+  metricLabel: {
+    color: "#94a3b8",
+    fontSize: "0.88rem",
+  },
+  metricValue: {
+    fontSize: "1.55rem",
+    color: "#f8fafc",
+  },
+  contentGrid: {
+    display: "grid",
+    gridTemplateColumns: "minmax(0, 1.6fr) minmax(280px, 1fr)",
+    gap: "16px",
+  },
+  card: {
+    display: "grid",
+    gap: "18px",
+    padding: "24px",
+    borderRadius: "24px",
+    background: "rgba(15, 23, 42, 0.88)",
+    border: "1px solid rgba(148, 163, 184, 0.12)",
+  },
+  cardHeader: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  cardTitle: {
+    margin: 0,
+    color: "#f8fafc",
+    fontSize: "1.1rem",
+  },
+  cardText: {
+    color: "#94a3b8",
+  },
+  list: {
+    display: "grid",
+    gap: "12px",
+  },
+  row: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "12px",
+    padding: "16px",
+    borderRadius: "18px",
+    background: "rgba(30, 41, 59, 0.55)",
+    border: "1px solid rgba(148, 163, 184, 0.08)",
+  },
+  rowTitle: {
+    margin: 0,
+    fontWeight: 700,
+    color: "#f8fafc",
+  },
+  rowMeta: {
+    marginTop: "6px",
+    color: "#94a3b8",
+    fontSize: "0.88rem",
+  },
+  rowActions: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+  },
+  statusChip: {
+    padding: "8px 10px",
+    borderRadius: "999px",
+    fontSize: "0.75rem",
+    textTransform: "uppercase",
+    fontWeight: 800,
+    background: "rgba(148, 163, 184, 0.12)",
+    color: "#cbd5e1",
+  },
+  mermaChip: {
+    padding: "8px 10px",
+    borderRadius: "999px",
+    fontSize: "0.75rem",
+    fontWeight: 800,
+    background: "rgba(239, 68, 68, 0.14)",
+    color: "#fca5a5",
+  },
+  actionButton: {
+    width: "38px",
+    height: "38px",
+    border: "none",
+    borderRadius: "12px",
+    display: "grid",
+    placeItems: "center",
+    background: "rgba(56, 189, 248, 0.16)",
+    color: "#7dd3fc",
+    cursor: "pointer",
+  },
+  flowList: {
+    display: "grid",
+    gap: "10px",
+  },
+  flowItem: {
+    padding: "14px 16px",
+    borderRadius: "16px",
+    background: "rgba(30, 41, 59, 0.55)",
+    color: "#cbd5e1",
+  },
+  emptyState: {
+    padding: "22px",
+    borderRadius: "18px",
+    background: "rgba(30, 41, 59, 0.35)",
+    color: "#94a3b8",
+    textAlign: "center",
+  },
+  centered: {
+    minHeight: "240px",
+    display: "grid",
+    placeItems: "center",
+  },
+  overlay: {
+    position: "fixed",
+    inset: 0,
+    background: "rgba(2, 6, 23, 0.78)",
+    display: "grid",
+    placeItems: "center",
+    padding: "16px",
+    zIndex: 40,
+  },
+  modal: {
+    width: "min(520px, 100%)",
+    display: "grid",
+    gap: "18px",
+    padding: "24px",
+    borderRadius: "28px",
+    background: "#081221",
+    border: "1px solid rgba(148, 163, 184, 0.14)",
+  },
+  modalHeader: {
+    display: "flex",
+    justifyContent: "space-between",
+    gap: "12px",
+    alignItems: "flex-start",
+  },
+  modalTitle: {
+    margin: 0,
+    color: "#f8fafc",
+  },
+  modalText: {
+    marginTop: "6px",
+    color: "#94a3b8",
+  },
+  closeButton: {
+    width: "38px",
+    height: "38px",
+    display: "grid",
+    placeItems: "center",
+    borderRadius: "12px",
+    border: "none",
+    background: "rgba(30, 41, 59, 0.8)",
+    color: "#cbd5e1",
+    cursor: "pointer",
+  },
+  modalSummary: {
+    display: "grid",
+    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+    gap: "12px",
+  },
+  summaryLabel: {
+    display: "block",
+    marginBottom: "6px",
+    color: "#94a3b8",
+    fontSize: "0.78rem",
+    textTransform: "uppercase",
+    letterSpacing: "0.06em",
+  },
+  modalList: {
+    display: "grid",
+    gap: "10px",
+  },
+  modalRow: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "12px",
+    padding: "16px",
+    borderRadius: "16px",
+    background: "rgba(30, 41, 59, 0.48)",
+  },
+  modalNumbers: {
+    display: "grid",
+    justifyItems: "end",
+    gap: "6px",
+    color: "#cbd5e1",
+  },
 };

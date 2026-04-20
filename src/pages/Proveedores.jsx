@@ -1,249 +1,511 @@
-import { useEffect, useState } from "react";
-import { dataService } from "../services/dataService";
+import { useEffect, useMemo, useState } from "react";
+import { Edit2, Loader2, Phone, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { supabase } from "../lib/supabase";
-import { 
-  Plus, Edit2, Trash2, X, Save, ShieldAlert, Loader2, Search, Phone, AlertCircle 
-} from "lucide-react";
+import { dataService } from "../services/dataService";
 
-export default function Proveedores({ userRole }) {
+const EMPTY_PROVIDER = { id: null, nombre: "", telefono: "" };
+
+export default function Proveedores() {
   const [proveedores, setProveedores] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
-  
-  const [showModal, setShowModal] = useState(false);
-  const [showConfirmDelete, setShowConfirmDelete] = useState(false);
-  const [selectedProv, setSelectedProv] = useState({ nombre: "", telefono: "" });
-  const [passConfirm, setPassConfirm] = useState("");
-  const [actionLoading, setActionLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [showEditor, setShowEditor] = useState(false);
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [selectedProv, setSelectedProv] = useState(EMPTY_PROVIDER);
+  const [password, setPassword] = useState("");
+  const [feedback, setFeedback] = useState({ type: "", text: "" });
 
   useEffect(() => {
-    fetchProveedores();
+    loadProviders();
   }, []);
 
-  const fetchProveedores = async () => {
+  async function loadProviders() {
     try {
-      setLoading(true);
-      const data = await dataService.getProveedores();
+      const data = await dataService.getProveedores(true);
       setProveedores(data);
-    } catch (err) {
-      setError("No se pudieron cargar los proveedores.");
+      setFeedback({ type: "", text: "" });
+    } catch (error) {
+      setFeedback({
+        type: "error",
+        text: dataService.getReadableError(error, "No se pudo cargar el catalogo de proveedores."),
+      });
     } finally {
       setLoading(false);
     }
-  };
+  }
 
-  const handleSave = async (e) => {
-    e.preventDefault();
-    setActionLoading(true);
-    setError(null);
+  const filteredProviders = useMemo(() => {
+    const normalized = searchTerm.trim().toLowerCase();
+    if (!normalized) {
+      return proveedores;
+    }
+
+    return proveedores.filter((provider) =>
+      provider.nombre?.toLowerCase().includes(normalized)
+    );
+  }, [proveedores, searchTerm]);
+
+  function openCreateModal() {
+    setSelectedProv(EMPTY_PROVIDER);
+    setShowEditor(true);
+    setFeedback({ type: "", text: "" });
+  }
+
+  function openEditModal(provider) {
+    setSelectedProv(provider);
+    setShowEditor(true);
+    setFeedback({ type: "", text: "" });
+  }
+
+  async function handleSave(event) {
+    event.preventDefault();
+    setSaving(true);
+
     try {
       await dataService.saveProveedor(selectedProv);
-      setShowModal(false);
-      setSelectedProv({ nombre: "", telefono: "" });
-      await fetchProveedores(); // Recarga la lista automáticamente
-    } catch (err) {
-      console.error(err);
-      setError("Error de permisos: Verifica las políticas RLS en Supabase.");
+      setShowEditor(false);
+      setSelectedProv(EMPTY_PROVIDER);
+      setFeedback({
+        type: "success",
+        text: selectedProv.id
+          ? "Proveedor actualizado correctamente."
+          : "Proveedor creado correctamente.",
+      });
+      await loadProviders();
+    } catch (error) {
+      setFeedback({
+        type: "error",
+        text: dataService.getReadableError(error, "No se pudo guardar el proveedor."),
+      });
     } finally {
-      setActionLoading(false);
+      setSaving(false);
     }
-  };
+  }
 
-  const handleDelete = async () => {
-    setActionLoading(true);
+  async function handleDelete() {
+    if (!selectedProv.id) {
+      return;
+    }
+
+    setSaving(true);
+
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      const isValid = await dataService.verificarPassword(user.email, passConfirm);
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
+      const isValid = await dataService.verificarPassword(user?.email, password);
       if (!isValid) {
-        alert("Contraseña incorrecta.");
-        return;
+        throw new Error("La contrasena es incorrecta.");
       }
 
       await dataService.deleteProveedor(selectedProv.id);
-      setShowConfirmDelete(false);
-      setPassConfirm("");
-      await fetchProveedores();
-    } catch (err) {
-      alert("Error: Este proveedor tiene registros vinculados y no puede eliminarse.");
+      setShowDeleteDialog(false);
+      setPassword("");
+      setSelectedProv(EMPTY_PROVIDER);
+      setFeedback({ type: "success", text: "Proveedor desactivado correctamente." });
+      await loadProviders();
+    } catch (error) {
+      setFeedback({
+        type: "error",
+        text: dataService.getReadableError(error, "No se pudo desactivar el proveedor."),
+      });
     } finally {
-      setActionLoading(false);
+      setSaving(false);
     }
-  };
-
-  const filtered = proveedores.filter(p => 
-    p.nombre?.toLowerCase().includes(searchTerm.toLowerCase())
-  );
-
-  if (loading && proveedores.length === 0) return (
-    <div style={s.center}><Loader2 className="animate-spin" color="#38bdf8" size={40} /></div>
-  );
+  }
 
   return (
-    <div style={s.container}>
-      <header style={s.header}>
+    <section style={styles.page}>
+      <header style={styles.header}>
         <div>
-          <h1 style={s.title}>Gestión de Proveedores</h1>
-          <p style={s.subtitle}>{proveedores.length} proveedores en sistema</p>
+          <p style={styles.eyebrow}>Administracion</p>
+          <h1 style={styles.title}>Proveedores</h1>
+          <p style={styles.subtitle}>
+            Mantiene actualizado el catalogo que alimenta el registro de entradas.
+          </p>
         </div>
-        <button style={s.addBtn} onClick={() => { setSelectedProv({ nombre: "", telefono: "" }); setShowModal(true); }}>
-          <Plus size={20} /> Nuevo Proveedor
+        <button type="button" style={styles.primaryButton} onClick={openCreateModal}>
+          <Plus size={18} />
+          Nuevo proveedor
         </button>
       </header>
 
-      {error && (
-        <div style={s.errorBar}>
-          <AlertCircle size={18} /> {error}
-        </div>
-      )}
+      {feedback.text ? (
+        <div style={feedback.type === "error" ? styles.error : styles.success}>{feedback.text}</div>
+      ) : null}
 
-      <div style={s.searchBar}>
-        <Search size={18} color="#64748b" />
-        <input 
-          style={s.searchInput} 
-          placeholder="Buscar por nombre..." 
+      <div style={styles.searchBar}>
+        <Search size={18} color="#94a3b8" />
+        <input
           value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
+          onChange={(event) => setSearchTerm(event.target.value)}
+          placeholder="Buscar proveedor..."
+          style={styles.searchInput}
         />
       </div>
 
-      <div style={s.tableCard}>
-        <table style={s.table}>
-          <thead>
-            <tr>
-              <th style={s.th}>Nombre</th>
-              <th style={s.th}>Contacto</th>
-              <th style={s.th}>Estado</th>
-              <th style={s.th}>Acciones</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.length > 0 ? filtered.map(p => (
-              <tr key={p.id} style={s.tr}>
-                <td style={s.td}><span style={s.provName}>{p.nombre}</span></td>
-                <td style={s.td}>
-                  <div style={s.phoneBox}><Phone size={12} /> {p.telefono || 'Sin asignar'}</div>
-                </td>
-                <td style={s.td}>
-                  <span style={p.activo ? s.badgeActive : s.badgeInactive}>
-                    {p.activo ? 'ACTIVO' : 'INACTIVO'}
-                  </span>
-                </td>
-                <td style={s.td}>
-                  <div style={s.actions}>
-                    <button style={s.editBtn} title="Editar" onClick={() => { setSelectedProv(p); setShowModal(true); }}>
-                      <Edit2 size={16} />
-                    </button>
-                    <button style={s.deleteBtn} title="Eliminar" onClick={() => { setSelectedProv(p); setShowConfirmDelete(true); }}>
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            )) : (
-              <tr><td colSpan="4" style={{...s.td, textAlign: 'center', color: '#64748b'}}>No se encontraron resultados</td></tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      <article style={styles.card}>
+        {loading ? (
+          <div style={styles.centered}>
+            <Loader2 size={32} color="#38bdf8" className="spin" />
+          </div>
+        ) : filteredProviders.length === 0 ? (
+          <div style={styles.empty}>No hay proveedores que coincidan con la busqueda.</div>
+        ) : (
+          <div style={styles.table}>
+            {filteredProviders.map((provider) => (
+              <div key={provider.id} style={styles.row}>
+                <div style={styles.providerInfo}>
+                  <p style={styles.providerName}>{provider.nombre}</p>
+                  <p style={styles.providerMeta}>
+                    <Phone size={14} /> {provider.telefono || "Sin telefono"}
+                  </p>
+                </div>
 
-      {/* MODAL FORMULARIO */}
-      {showModal && (
-        <div style={s.overlay}>
-          <div style={s.modal}>
-            <div style={s.modalHeader}>
-              <h3 style={{margin:0}}>{selectedProv.id ? 'Editar Proveedor' : 'Nuevo Proveedor'}</h3>
-              <X style={{cursor: 'pointer'}} onClick={() => setShowModal(false)} />
+                <div style={styles.rowActions}>
+                  <span style={provider.activo ? styles.activeBadge : styles.inactiveBadge}>
+                    {provider.activo ? "Activo" : "Inactivo"}
+                  </span>
+                  <button type="button" style={styles.iconButton} onClick={() => openEditModal(provider)}>
+                    <Edit2 size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    style={styles.deleteButton}
+                    onClick={() => {
+                      setSelectedProv(provider);
+                      setShowDeleteDialog(true);
+                    }}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </article>
+
+      {showEditor ? (
+        <div style={styles.overlay}>
+          <div style={styles.modal}>
+            <div style={styles.modalHeader}>
+              <h2 style={styles.modalTitle}>
+                {selectedProv.id ? "Editar proveedor" : "Nuevo proveedor"}
+              </h2>
+              <button type="button" style={styles.closeButton} onClick={() => setShowEditor(false)}>
+                <X size={18} />
+              </button>
             </div>
-            <form onSubmit={handleSave}>
-              <div style={{marginBottom: '20px'}}>
-                <label style={s.label}>Nombre del Proveedor</label>
-                <input 
-                  required style={s.input} 
-                  value={selectedProv.nombre}
-                  onChange={e => setSelectedProv({...selectedProv, nombre: e.target.value})}
-                  placeholder="Ej: Lácteos La Fuente"
-                />
-              </div>
-              <div style={{marginBottom: '25px'}}>
-                <label style={s.label}>Teléfono</label>
-                <input 
-                  style={s.input} 
-                  value={selectedProv.telefono}
-                  onChange={e => setSelectedProv({...selectedProv, telefono: e.target.value})}
-                  placeholder="8888-8888"
-                />
-              </div>
-              <button disabled={actionLoading} type="submit" style={s.saveBtn}>
-                {actionLoading ? <Loader2 className="animate-spin" size={18} /> : 'Guardar Cambios'}
+
+            <form style={styles.form} onSubmit={handleSave}>
+              <label style={styles.label}>Nombre</label>
+              <input
+                required
+                value={selectedProv.nombre}
+                onChange={(event) =>
+                  setSelectedProv((current) => ({ ...current, nombre: event.target.value }))
+                }
+                style={styles.field}
+                placeholder="Nombre del proveedor"
+              />
+
+              <label style={styles.label}>Telefono</label>
+              <input
+                value={selectedProv.telefono || ""}
+                onChange={(event) =>
+                  setSelectedProv((current) => ({ ...current, telefono: event.target.value }))
+                }
+                style={styles.field}
+                placeholder="Numero de contacto"
+              />
+
+              <button type="submit" style={styles.primaryButton} disabled={saving}>
+                {saving ? <Loader2 size={18} className="spin" /> : <Save size={18} />}
+                Guardar proveedor
               </button>
             </form>
           </div>
         </div>
-      )}
+      ) : null}
 
-      {/* MODAL ELIMINAR */}
-      {showConfirmDelete && (
-        <div style={s.overlay}>
-          <div style={{...s.modal, border: '1px solid #ef4444'}}>
-            <h3 style={{color: '#ef4444', marginTop: 0, display: 'flex', alignItems: 'center', gap: '10px'}}>
-              <ShieldAlert size={24} /> Confirmar Eliminación
-            </h3>
-            <p style={{color: '#94a3b8', fontSize: '14px'}}>
-              Escribe tu contraseña para borrar a <b>{selectedProv.nombre}</b>.
-            </p>
-            <input 
-              type="password" 
-              style={s.input}
-              value={passConfirm}
-              placeholder="Contraseña requerida"
-              onChange={e => setPassConfirm(e.target.value)}
-            />
-            <div style={{display: 'flex', gap: '10px', marginTop: '10px'}}>
-              <button style={s.cancelBtn} onClick={() => setShowConfirmDelete(false)}>Cancelar</button>
-              <button 
-                disabled={actionLoading || !passConfirm} 
-                style={s.confirmDeleteBtn}
-                onClick={handleDelete}
+      {showDeleteDialog ? (
+        <div style={styles.overlay}>
+          <div style={styles.modal}>
+            <div style={styles.modalHeader}>
+              <h2 style={styles.modalTitle}>Desactivar proveedor</h2>
+              <button
+                type="button"
+                style={styles.closeButton}
+                onClick={() => {
+                  setShowDeleteDialog(false);
+                  setPassword("");
+                }}
               >
-                {actionLoading ? 'Procesando...' : 'Confirmar Borrado'}
+                <X size={18} />
               </button>
             </div>
+
+            <p style={styles.modalText}>
+              Confirma tu contrasena para desactivar a <strong>{selectedProv.nombre}</strong>.
+            </p>
+
+            <input
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              style={styles.field}
+              placeholder="Contrasena actual"
+            />
+
+            <button type="button" style={styles.deleteAction} disabled={saving} onClick={handleDelete}>
+              {saving ? <Loader2 size={18} className="spin" /> : <Trash2 size={18} />}
+              Desactivar proveedor
+            </button>
           </div>
         </div>
-      )}
-    </div>
+      ) : null}
+    </section>
   );
 }
 
-const s = {
-  container: { padding: '30px', maxWidth: '1000px', margin: '0 auto' },
-  header: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '30px' },
-  title: { fontSize: '24px', fontWeight: '900', color: '#fff', margin: 0 },
-  subtitle: { color: '#64748b', fontSize: '14px', margin: 0 },
-  addBtn: { background: '#38bdf8', color: '#0b1220', border: 'none', padding: '10px 18px', borderRadius: '10px', fontWeight: '800', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', transition: 'transform 0.2s' },
-  searchBar: { background: '#111827', padding: '10px 15px', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px', border: '1px solid #1e293b' },
-  searchInput: { background: 'transparent', border: 'none', color: '#fff', width: '100%', outline: 'none', fontSize: '14px' },
-  tableCard: { background: '#111827', borderRadius: '20px', border: '1px solid #1e293b', overflow: 'hidden' },
-  table: { width: '100%', borderCollapse: 'collapse' },
-  th: { padding: '15px 20px', textAlign: 'left', background: '#1e293b', color: '#64748b', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '1px' },
-  td: { padding: '15px 20px', borderBottom: '1px solid #1e293b', color: '#f1f5f9', fontSize: '14px' },
-  provName: { fontWeight: '700' },
-  phoneBox: { display: 'flex', alignItems: 'center', gap: '6px', color: '#64748b' },
-  badgeActive: { background: 'rgba(16, 185, 129, 0.1)', color: '#10b981', padding: '4px 8px', borderRadius: '6px', fontSize: '10px', fontWeight: '900' },
-  badgeInactive: { background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', padding: '4px 8px', borderRadius: '6px', fontSize: '10px', fontWeight: '900' },
-  actions: { display: 'flex', gap: '8px' },
-  editBtn: { background: '#1e293b', border: 'none', color: '#38bdf8', padding: '6px', borderRadius: '6px', cursor: 'pointer' },
-  deleteBtn: { background: '#1e293b', border: 'none', color: '#ef4444', padding: '6px', borderRadius: '6px', cursor: 'pointer' },
-  overlay: { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(2, 6, 23, 0.85)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, backdropFilter: 'blur(8px)' },
-  modal: { background: '#0f172a', padding: '25px', borderRadius: '24px', border: '1px solid #1e293b', width: '90%', maxWidth: '400px' },
-  modalHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', color: '#f8fafc' },
-  label: { display: 'block', color: '#94a3b8', fontSize: '12px', marginBottom: '6px', fontWeight: '700', textTransform: 'uppercase' },
-  input: { width: '100%', background: '#1e293b', border: '1px solid #334155', padding: '12px', borderRadius: '10px', color: '#fff', outline: 'none', fontSize: '14px' },
-  saveBtn: { width: '100%', background: '#38bdf8', color: '#0b1220', border: 'none', padding: '12px', borderRadius: '10px', fontWeight: '900', cursor: 'pointer', display: 'flex', justifyContent: 'center' },
-  cancelBtn: { flex: 1, background: '#1e293b', border: '1px solid #334155', color: '#94a3b8', padding: '10px', borderRadius: '10px', cursor: 'pointer', fontWeight: '700' },
-  confirmDeleteBtn: { flex: 2, background: '#ef4444', color: '#fff', border: 'none', padding: '10px', borderRadius: '10px', fontWeight: '700', cursor: 'pointer' },
-  errorBar: { background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', padding: '12px', borderRadius: '12px', marginBottom: '20px', border: '1px solid rgba(239, 68, 68, 0.2)', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px' },
-  center: { height: '60vh', display: 'flex', justifyContent: 'center', alignItems: 'center' }
+const styles = {
+  page: {
+    display: "grid",
+    gap: "20px",
+    paddingBottom: "96px",
+  },
+  header: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    gap: "16px",
+    flexWrap: "wrap",
+  },
+  eyebrow: {
+    color: "#7dd3fc",
+    textTransform: "uppercase",
+    fontWeight: 800,
+    letterSpacing: "0.08em",
+    fontSize: "0.8rem",
+  },
+  title: {
+    margin: "8px 0",
+    color: "#f8fafc",
+    fontSize: "clamp(1.8rem, 3vw, 2.5rem)",
+  },
+  subtitle: {
+    color: "#94a3b8",
+    maxWidth: "640px",
+  },
+  primaryButton: {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: "8px",
+    padding: "12px 16px",
+    borderRadius: "16px",
+    border: "none",
+    background: "linear-gradient(135deg, #38bdf8, #22c55e)",
+    color: "#03121f",
+    fontWeight: 800,
+    cursor: "pointer",
+  },
+  error: {
+    padding: "14px 16px",
+    borderRadius: "16px",
+    background: "rgba(127, 29, 29, 0.3)",
+    color: "#fecaca",
+    border: "1px solid rgba(248, 113, 113, 0.22)",
+  },
+  success: {
+    padding: "14px 16px",
+    borderRadius: "16px",
+    background: "rgba(20, 83, 45, 0.3)",
+    color: "#bbf7d0",
+    border: "1px solid rgba(74, 222, 128, 0.24)",
+  },
+  searchBar: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+    padding: "14px 16px",
+    borderRadius: "18px",
+    background: "rgba(15, 23, 42, 0.88)",
+    border: "1px solid rgba(148, 163, 184, 0.12)",
+  },
+  searchInput: {
+    width: "100%",
+    border: "none",
+    background: "transparent",
+    color: "#f8fafc",
+    outline: "none",
+  },
+  card: {
+    padding: "24px",
+    borderRadius: "24px",
+    background: "rgba(15, 23, 42, 0.88)",
+    border: "1px solid rgba(148, 163, 184, 0.12)",
+  },
+  centered: {
+    minHeight: "220px",
+    display: "grid",
+    placeItems: "center",
+  },
+  empty: {
+    padding: "28px",
+    borderRadius: "18px",
+    textAlign: "center",
+    background: "rgba(30, 41, 59, 0.35)",
+    color: "#94a3b8",
+  },
+  table: {
+    display: "grid",
+    gap: "12px",
+  },
+  row: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "12px",
+    padding: "16px",
+    borderRadius: "18px",
+    background: "rgba(30, 41, 59, 0.55)",
+    border: "1px solid rgba(148, 163, 184, 0.08)",
+  },
+  providerInfo: {
+    display: "grid",
+    gap: "6px",
+  },
+  providerName: {
+    margin: 0,
+    color: "#f8fafc",
+    fontWeight: 800,
+  },
+  providerMeta: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "8px",
+    margin: 0,
+    color: "#94a3b8",
+  },
+  rowActions: {
+    display: "flex",
+    alignItems: "center",
+    gap: "8px",
+  },
+  activeBadge: {
+    padding: "8px 10px",
+    borderRadius: "999px",
+    background: "rgba(34, 197, 94, 0.18)",
+    color: "#86efac",
+    fontWeight: 800,
+    fontSize: "0.75rem",
+  },
+  inactiveBadge: {
+    padding: "8px 10px",
+    borderRadius: "999px",
+    background: "rgba(239, 68, 68, 0.18)",
+    color: "#fca5a5",
+    fontWeight: 800,
+    fontSize: "0.75rem",
+  },
+  iconButton: {
+    width: "38px",
+    height: "38px",
+    display: "grid",
+    placeItems: "center",
+    borderRadius: "12px",
+    border: "none",
+    background: "rgba(56, 189, 248, 0.16)",
+    color: "#7dd3fc",
+    cursor: "pointer",
+  },
+  deleteButton: {
+    width: "38px",
+    height: "38px",
+    display: "grid",
+    placeItems: "center",
+    borderRadius: "12px",
+    border: "none",
+    background: "rgba(239, 68, 68, 0.16)",
+    color: "#fca5a5",
+    cursor: "pointer",
+  },
+  overlay: {
+    position: "fixed",
+    inset: 0,
+    background: "rgba(2, 6, 23, 0.8)",
+    display: "grid",
+    placeItems: "center",
+    padding: "16px",
+    zIndex: 40,
+  },
+  modal: {
+    width: "min(420px, 100%)",
+    display: "grid",
+    gap: "16px",
+    padding: "24px",
+    borderRadius: "24px",
+    background: "#081221",
+    border: "1px solid rgba(148, 163, 184, 0.14)",
+  },
+  modalHeader: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "12px",
+  },
+  modalTitle: {
+    margin: 0,
+    color: "#f8fafc",
+  },
+  closeButton: {
+    width: "38px",
+    height: "38px",
+    display: "grid",
+    placeItems: "center",
+    borderRadius: "12px",
+    border: "none",
+    background: "rgba(30, 41, 59, 0.8)",
+    color: "#cbd5e1",
+    cursor: "pointer",
+  },
+  form: {
+    display: "grid",
+    gap: "12px",
+  },
+  label: {
+    color: "#cbd5e1",
+    fontWeight: 700,
+  },
+  field: {
+    width: "100%",
+    boxSizing: "border-box",
+    padding: "14px 16px",
+    borderRadius: "16px",
+    border: "1px solid rgba(148, 163, 184, 0.16)",
+    background: "rgba(2, 6, 23, 0.56)",
+    color: "#f8fafc",
+    outline: "none",
+  },
+  modalText: {
+    color: "#cbd5e1",
+    margin: 0,
+  },
+  deleteAction: {
+    display: "inline-flex",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: "8px",
+    padding: "12px 16px",
+    borderRadius: "16px",
+    border: "none",
+    background: "#ef4444",
+    color: "#fff",
+    fontWeight: 800,
+    cursor: "pointer",
+  },
 };
