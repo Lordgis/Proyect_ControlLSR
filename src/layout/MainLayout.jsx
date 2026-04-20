@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { APP_ROUTES } from "../config/appConfig";
 import {
-  Flame,
   LayoutDashboard,
   LogOut,
+  Flame,
   Scale,
   ShieldCheck,
   Truck,
   User,
+  Users,
   Warehouse,
 } from "lucide-react";
 import { supabase } from "../lib/supabase";
@@ -27,33 +29,39 @@ export default function MainLayout({ userProfile }) {
 
   const navigation = [
     {
-      to: "/",
+      to: APP_ROUTES.home,
       label: "Inicio",
       icon: LayoutDashboard,
       roles: ["admin", "trabajador"],
     },
     {
-      to: "/entradas",
+      to: APP_ROUTES.entradas,
       label: "Entradas",
       icon: Warehouse,
       roles: ["admin", "trabajador"],
     },
     {
-      to: "/ahumado",
+      to: APP_ROUTES.ahumado,
       label: "Ahumado",
       icon: Flame,
       roles: ["admin", "trabajador"],
     },
     {
-      to: "/repeso",
-      label: "Repeso",
+      to: APP_ROUTES.repeso,
+      label: "Recepcion",
       icon: Scale,
       roles: ["admin", "trabajador"],
     },
     {
-      to: "/proveedores",
+      to: APP_ROUTES.proveedores,
       label: "Proveedores",
       icon: Truck,
+      roles: ["admin"],
+    },
+    {
+      to: APP_ROUTES.usuarios,
+      label: "Usuarios",
+      icon: Users,
       roles: ["admin"],
     },
   ];
@@ -67,7 +75,7 @@ export default function MainLayout({ userProfile }) {
 
   async function handleLogout() {
     await supabase.auth.signOut();
-    navigate("/login", { replace: true });
+    navigate(APP_ROUTES.login, { replace: true });
   }
 
   return (
@@ -129,7 +137,12 @@ export default function MainLayout({ userProfile }) {
       </div>
 
       {isMobile && (
-        <nav style={styles.mobileNav}>
+        <nav
+          style={{
+            ...styles.mobileNav,
+            gridTemplateColumns: `repeat(${Math.max(visibleNavigation.length + 1, 2)}, minmax(0, 1fr))`,
+          }}
+        >
           {visibleNavigation.map((item) => {
             const Icon = item.icon;
             const isActive = location.pathname === item.to;
@@ -295,7 +308,6 @@ const styles = {
     bottom: "12px",
     zIndex: 30,
     display: "grid",
-    gridTemplateColumns: "repeat(5, minmax(0, 1fr))",
     gap: "8px",
     padding: "10px",
     borderRadius: "24px",

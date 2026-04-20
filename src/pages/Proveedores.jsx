@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Edit2, Loader2, Phone, Plus, Save, Search, Trash2, X } from "lucide-react";
 import { supabase } from "../lib/supabase";
 import { dataService } from "../services/dataService";
@@ -16,11 +16,7 @@ export default function Proveedores() {
   const [password, setPassword] = useState("");
   const [feedback, setFeedback] = useState({ type: "", text: "" });
 
-  useEffect(() => {
-    loadProviders();
-  }, []);
-
-  async function loadProviders() {
+  const loadProviders = useCallback(async () => {
     try {
       const data = await dataService.getProveedores(true);
       setProveedores(data);
@@ -33,7 +29,24 @@ export default function Proveedores() {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    loadProviders();
+
+    const channel = supabase
+      .channel("proveedores-sync")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "proveedores" },
+        loadProviders
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadProviders]);
 
   const filteredProviders = useMemo(() => {
     const normalized = searchTerm.trim().toLowerCase();

@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useEffect, useState } from "react";
+import { APP_ROUTES } from "./config/appConfig";
 import { supabase } from "./lib/supabase";
 import { dataService } from "./services/dataService";
 import Login from "./auth/Login";
@@ -9,11 +10,22 @@ import Entradas from "./pages/Entradas";
 import Ahumado from "./pages/ahumado";
 import Repeso from "./pages/Repeso";
 import Proveedores from "./pages/Proveedores";
+import Usuarios from "./pages/Usuarios";
 import NotFound from "./pages/NotFound";
 
 function ProtectedRoute({ session, children }) {
   if (!session) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to={APP_ROUTES.login} replace />;
+  }
+
+  return children;
+}
+
+function RoleRoute({ userProfile, allowedRoles, children }) {
+  const currentRole = userProfile?.rol || "trabajador";
+
+  if (!allowedRoles.includes(currentRole)) {
+    return <Navigate to={APP_ROUTES.home} replace />;
   }
 
   return children;
@@ -41,7 +53,7 @@ export default function App() {
       }
 
       try {
-        const profile = await dataService.getProfile(currentSession.user.id);
+          const profile = await dataService.getProfile(currentSession.user);
         if (mounted) {
           setUserProfile(profile);
         }
@@ -74,9 +86,12 @@ export default function App() {
 
   return (
     <Routes>
-      <Route path="/login" element={session ? <Navigate to="/" replace /> : <Login />} />
       <Route
-        path="/"
+        path={APP_ROUTES.login}
+        element={session ? <Navigate to={APP_ROUTES.home} replace /> : <Login />}
+      />
+      <Route
+        path={APP_ROUTES.home}
         element={
           <ProtectedRoute session={session}>
             <MainLayout session={session} userProfile={userProfile} />
@@ -84,13 +99,23 @@ export default function App() {
         }
       >
         <Route index element={<Dashboard session={session} userProfile={userProfile} />} />
-        <Route path="entradas" element={<Entradas user={session?.user} />} />
-        <Route path="ahumado" element={<Ahumado session={session} />} />
-        <Route path="repeso" element={<Repeso session={session} />} />
+        <Route path={APP_ROUTES.entradas.slice(1)} element={<Entradas user={session?.user} />} />
+        <Route path={APP_ROUTES.ahumado.slice(1)} element={<Ahumado session={session} />} />
+        <Route path={APP_ROUTES.repeso.slice(1)} element={<Repeso session={session} />} />
         <Route
-          path="proveedores"
+          path={APP_ROUTES.proveedores.slice(1)}
           element={
-            userProfile?.rol === "admin" ? <Proveedores /> : <Navigate to="/" replace />
+            <RoleRoute userProfile={userProfile} allowedRoles={["admin"]}>
+              <Proveedores />
+            </RoleRoute>
+          }
+        />
+        <Route
+          path={APP_ROUTES.usuarios.slice(1)}
+          element={
+            <RoleRoute userProfile={userProfile} allowedRoles={["admin"]}>
+              <Usuarios />
+            </RoleRoute>
           }
         />
       </Route>

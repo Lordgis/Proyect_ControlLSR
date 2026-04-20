@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Flame, Loader2, Send, UserCog, Warehouse } from "lucide-react";
+import { supabase } from "../lib/supabase";
 import { dataService } from "../services/dataService";
 
 function formatDate(value) {
@@ -11,6 +12,7 @@ function formatDate(value) {
 }
 
 const INITIAL_FORM = {
+  piezas_enviadas: "",
   ahumador_asignado: "Ahumador 1",
   operario_servicio: "",
 };
@@ -23,11 +25,7 @@ export default function Ahumado({ session }) {
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState({ type: "", text: "" });
 
-  useEffect(() => {
-    loadEntries();
-  }, []);
-
-  async function loadEntries() {
+  const loadEntries = useCallback(async () => {
     try {
       const entries = await dataService.getEntradasDisponibles();
       setLotesPendientes(entries);
@@ -40,21 +38,42 @@ export default function Ahumado({ session }) {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    loadEntries();
+
+    const channel = supabase
+      .channel("ahumado-sync")
+      .on("postgres_changes", { event: "*", schema: "public", table: "entradas" }, loadEntries)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "procesos_humo" },
+        loadEntries
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadEntries]);
+
+  const selectedAvailability = useMemo(() => {
+    if (!selectedEntry) {
+      return null;
+    }
+
+    return dataService.getEntryAvailability(selectedEntry);
+  }, [selectedEntry]);
 
   async function handleSend() {
     if (!session?.user?.id) {
-      setFeedback({ type: "error", text: "La sesion no es valida para enviar lotes." });
+      setFeedback({ type: "error", text: "La sesion no es valida para enviar carretadas." });
       return;
     }
 
     if (!selectedEntry) {
-      setFeedback({ type: "error", text: "Selecciona un lote para enviarlo a ahumado." });
-      return;
-    }
-
-    if (!form.ahumador_asignado.trim()) {
-      setFeedback({ type: "error", text: "Debes asignar un ahumador antes de continuar." });
+      setFeedback({ type: "error", text: "Selecciona una entrada para crear la carretada." });
       return;
     }
 
@@ -64,7 +83,7 @@ export default function Ahumado({ session }) {
       await dataService.enviarAAhumado(selectedEntry.id, session.user.id, form);
       setFeedback({
         type: "success",
-        text: "El lote fue enviado a ahumado y el proceso quedo registrado en Supabase.",
+        text: "Carretada registrada correctamente en el proceso de humo.",
       });
       setSelectedEntry(null);
       setForm(INITIAL_FORM);
@@ -72,7 +91,7 @@ export default function Ahumado({ session }) {
     } catch (error) {
       setFeedback({
         type: "error",
-        text: dataService.getReadableError(error, "No se pudo registrar el envio a ahumado."),
+        text: dataService.getReadableError(error, "No se pudo registrar la carretada."),
       });
     } finally {
       setSending(false);
@@ -84,14 +103,14 @@ export default function Ahumado({ session }) {
       <header style={styles.header}>
         <div>
           <p style={styles.eyebrow}>Paso 2</p>
-          <h1 style={styles.title}>Envio a ahumado</h1>
+          <h1 style={styles.title}>Carretadas a humo</h1>
           <p style={styles.subtitle}>
-            Ahora esta pantalla captura los campos obligatorios de tu tabla `procesos_humo`.
+            Cada envio ahora se registra como una carretada independiente, con bultos, proveedor y ahumador.
           </p>
         </div>
         <div style={styles.summary}>
           <Warehouse size={18} />
-          {lotesPendientes.length} lotes listos
+          {lotesPendientes.length} entradas con bultos disponibles
         </div>
       </header>
 
@@ -108,42 +127,45 @@ export default function Ahumado({ session }) {
               <Loader2 size={32} color="#38bdf8" className="spin" />
             </div>
           ) : lotesPendientes.length === 0 ? (
-            <div style={styles.empty}>
-              No hay entradas disponibles. Los lotes nuevos apareceran aqui cuando tengan libras disponibles.
-            </div>
+            <div style={styles.empty}>No hay entradas con bultos disponibles para enviar.</div>
           ) : (
             <div style={styles.list}>
-              {lotesPendientes.map((entry) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  style={{
-                    ...styles.selectButton,
-                    ...(selectedEntry?.id === entry.id ? styles.selectButtonActive : null),
-                  }}
-                  onClick={() => {
-                    setSelectedEntry(entry);
-                    setFeedback({ type: "", text: "" });
-                  }}
-                >
-                  <div>
-                    <p style={styles.rowTitle}>{entry.proveedores?.nombre || "Proveedor no disponible"}</p>
-                    <p style={styles.rowMeta}>
-                      {Number(entry.libras_disponibles || entry.total_libras).toFixed(2)} lbs disponibles ·{" "}
-                      {entry.total_bultos} bultos · {formatDate(entry.fecha)}
-                    </p>
-                  </div>
-                </button>
-              ))}
+              {lotesPendientes.map((entry) => {
+                const availability = dataService.getEntryAvailability(entry);
+
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    style={{
+                      ...styles.selectButton,
+                      ...(selectedEntry?.id === entry.id ? styles.selectButtonActive : null),
+                    }}
+                    onClick={() => {
+                      setSelectedEntry(entry);
+                      setForm(INITIAL_FORM);
+                      setFeedback({ type: "", text: "" });
+                    }}
+                  >
+                    <div>
+                      <p style={styles.rowTitle}>{entry.proveedores?.nombre || "Proveedor no disponible"}</p>
+                      <p style={styles.rowMeta}>
+                        {availability.remainingPieces} bultos disponibles · {availability.remainingLbs.toFixed(2)} lbs ·{" "}
+                        {formatDate(entry.fecha)}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </article>
 
         <article style={styles.card}>
-          <h2 style={styles.cardTitle}>Registro del proceso</h2>
+          <h2 style={styles.cardTitle}>Nueva carretada</h2>
 
-          {!selectedEntry ? (
-            <div style={styles.empty}>Selecciona un lote para completar los datos del envio.</div>
+          {!selectedEntry || !selectedAvailability ? (
+            <div style={styles.empty}>Selecciona una entrada para preparar la carretada.</div>
           ) : (
             <div style={styles.form}>
               <div style={styles.highlight}>
@@ -151,10 +173,24 @@ export default function Ahumado({ session }) {
                 <div>
                   <strong>{selectedEntry.proveedores?.nombre || "Proveedor"}</strong>
                   <p style={styles.highlightText}>
-                    {Number(selectedEntry.libras_disponibles || selectedEntry.total_libras).toFixed(2)} lbs a enviar
+                    Restan {selectedAvailability.remainingPieces} bultos y {selectedAvailability.remainingLbs.toFixed(2)} lbs
                   </p>
                 </div>
               </div>
+
+              <label style={styles.label}>Bultos a enviar en esta carretada</label>
+              <input
+                type="number"
+                min="1"
+                max={selectedAvailability.remainingPieces}
+                step="1"
+                style={styles.field}
+                value={form.piezas_enviadas}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, piezas_enviadas: event.target.value }))
+                }
+                placeholder="Ej. 20"
+              />
 
               <label style={styles.label}>Ahumador asignado</label>
               <select
@@ -177,13 +213,13 @@ export default function Ahumado({ session }) {
                   onChange={(event) =>
                     setForm((current) => ({ ...current, operario_servicio: event.target.value }))
                   }
-                  placeholder="Nombre de quien recibe el producto"
+                  placeholder="Nombre de quien recibe la carretada"
                 />
               </div>
 
               <button type="button" style={styles.button} disabled={sending} onClick={handleSend}>
                 {sending ? <Loader2 size={16} className="spin" /> : <Send size={16} />}
-                Registrar envio
+                Registrar carretada
               </button>
             </div>
           )}
@@ -194,11 +230,7 @@ export default function Ahumado({ session }) {
 }
 
 const styles = {
-  page: {
-    display: "grid",
-    gap: "20px",
-    paddingBottom: "96px",
-  },
+  page: { display: "grid", gap: "20px", paddingBottom: "96px" },
   header: {
     display: "flex",
     justifyContent: "space-between",
@@ -213,15 +245,8 @@ const styles = {
     letterSpacing: "0.08em",
     fontSize: "0.8rem",
   },
-  title: {
-    margin: "8px 0",
-    color: "#f8fafc",
-    fontSize: "clamp(1.8rem, 3vw, 2.5rem)",
-  },
-  subtitle: {
-    color: "#94a3b8",
-    maxWidth: "640px",
-  },
+  title: { margin: "8px 0", color: "#f8fafc", fontSize: "clamp(1.8rem, 3vw, 2.5rem)" },
+  subtitle: { color: "#94a3b8", maxWidth: "680px" },
   summary: {
     display: "inline-flex",
     alignItems: "center",
@@ -260,16 +285,8 @@ const styles = {
     background: "rgba(15, 23, 42, 0.88)",
     border: "1px solid rgba(148, 163, 184, 0.12)",
   },
-  cardTitle: {
-    margin: 0,
-    color: "#f8fafc",
-    fontSize: "1.1rem",
-  },
-  centered: {
-    minHeight: "220px",
-    display: "grid",
-    placeItems: "center",
-  },
+  cardTitle: { margin: 0, color: "#f8fafc", fontSize: "1.1rem" },
+  centered: { minHeight: "220px", display: "grid", placeItems: "center" },
   empty: {
     padding: "28px",
     borderRadius: "18px",
@@ -277,10 +294,7 @@ const styles = {
     background: "rgba(30, 41, 59, 0.35)",
     color: "#94a3b8",
   },
-  list: {
-    display: "grid",
-    gap: "12px",
-  },
+  list: { display: "grid", gap: "12px" },
   selectButton: {
     display: "flex",
     justifyContent: "space-between",
@@ -298,19 +312,9 @@ const styles = {
     border: "1px solid rgba(251, 146, 60, 0.34)",
     background: "rgba(124, 45, 18, 0.24)",
   },
-  rowTitle: {
-    margin: 0,
-    color: "#f8fafc",
-    fontWeight: 800,
-  },
-  rowMeta: {
-    marginTop: "6px",
-    color: "#94a3b8",
-  },
-  form: {
-    display: "grid",
-    gap: "14px",
-  },
+  rowTitle: { margin: 0, color: "#f8fafc", fontWeight: 800 },
+  rowMeta: { marginTop: "6px", color: "#94a3b8" },
+  form: { display: "grid", gap: "14px" },
   highlight: {
     display: "grid",
     gridTemplateColumns: "auto 1fr",
@@ -322,14 +326,8 @@ const styles = {
     border: "1px solid rgba(251, 146, 60, 0.18)",
     color: "#f8fafc",
   },
-  highlightText: {
-    marginTop: "4px",
-    color: "#fdba74",
-  },
-  label: {
-    color: "#cbd5e1",
-    fontWeight: 700,
-  },
+  highlightText: { marginTop: "4px", color: "#fdba74" },
+  label: { color: "#cbd5e1", fontWeight: 700 },
   field: {
     width: "100%",
     boxSizing: "border-box",
