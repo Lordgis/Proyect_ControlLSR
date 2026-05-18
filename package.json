@@ -1,10 +1,11 @@
 {
-  "name": "cheese-app",
+  "name": "lsr-acopio-trazabilidad",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
+  "description": "Sistema web para control operativo de acopio, ahumado y repeso de queso con trazabilidad por lote.",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=20.19.0"
   },
   "scripts": {
     "dev": "vite",
