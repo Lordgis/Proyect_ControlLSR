@@ -138,10 +138,12 @@ VITE_SUPABASE_ANON_KEY="tu-anon-key"
 
 ### Despliegue en Vercel
 
-Configura el directorio raiz del proyecto como `.` y agrega `VITE_SUPABASE_URL` y
-`VITE_SUPABASE_ANON_KEY` en **Settings > Environment Variables** para los entornos que uses
-(Production, Preview y/o Development). Luego crea un nuevo despliegue. El archivo `vercel.json`
-incluye la reescritura necesaria para que las rutas de la aplicacion React funcionen al recargar.
+Configura el directorio raiz del proyecto como `.`. La URL y la clave publica existentes de Supabase
+se usan como valores predeterminados; puedes sobrescribirlas con `VITE_SUPABASE_URL` y
+`VITE_SUPABASE_ANON_KEY` en **Settings > Environment Variables**. Luego crea un nuevo despliegue.
+El archivo `vercel.json` incluye la reescritura necesaria para que las rutas de la aplicacion React
+funcionen al recargar. La clave `anon` es publica para clientes web; nunca uses una clave
+`service_role` en el frontend.
 
 ### 5. Preparar Supabase
 
