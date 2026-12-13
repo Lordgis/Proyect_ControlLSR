@@ -109,7 +109,9 @@ function getEntryDate(entry) {
 function getClosedProcesses(entries) {
   return entries.flatMap((entry) =>
     (entry.procesos_humo || []).filter((process) =>
-      ["finalizado", "alerta_merma"].includes(process.estado)
+      ["finalizado", "alerta_merma"].includes(process.estado) &&
+      process.merma_porcentaje !== null &&
+      process.merma_porcentaje !== undefined
     )
   );
 }
@@ -750,14 +752,14 @@ export default function DashboardPage({ session, userProfile }) {
                           <div>
                             <p style={styles.rowTitle}>Carretada #{index + 1}</p>
                             <p style={styles.rowMeta}>
-                              {process.piezas_enviadas} bultos | {Number(process.libras_enviadas).toFixed(2)} lbs
+                              {process.piezas_enviadas} bultos enviados
                             </p>
                             <p style={styles.processMeta}>
                               {process.ahumador_asignado} | envio {formatDateTime(process.fecha_envio)}
                             </p>
                             <p style={styles.processMeta}>Despacho: {process.despachador}</p>
                             {process.operario_servicio ? (
-                              <p style={styles.processMeta}>Recibio en humo: {process.operario_servicio}</p>
+                              <p style={styles.processMeta}>Trajo la carretada: {process.operario_servicio}</p>
                             ) : null}
                             {process.fecha_regreso ? (
                               <p style={styles.processMeta}>

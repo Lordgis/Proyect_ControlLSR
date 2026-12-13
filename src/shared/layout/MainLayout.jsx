@@ -6,6 +6,7 @@ import {
   LogOut,
   Flame,
   Scale,
+  PackageCheck,
   ShieldCheck,
   Truck,
   User,
@@ -35,8 +36,14 @@ const NAVIGATION_ITEMS = [
     roles: ["admin", "trabajador"],
   },
   {
+    to: APP_ROUTES.recepcion,
+    label: "Recepción",
+    icon: PackageCheck,
+    roles: ["admin", "trabajador"],
+  },
+  {
     to: APP_ROUTES.repeso,
-    label: "Recepcion",
+    label: "Repeso",
     icon: Scale,
     roles: ["admin", "trabajador"],
   },

@@ -313,8 +313,11 @@ export const dataService = {
 
       const entries = entriesResponse.data || [];
       const processes = smokeResponse.data || [];
-      const closedProcesses = processes.filter((process) =>
-        [PROCESS_STATUS.finished, PROCESS_STATUS.alert].includes(process.estado)
+      const closedProcesses = processes.filter(
+        (process) =>
+          [PROCESS_STATUS.finished, PROCESS_STATUS.alert].includes(process.estado) &&
+          process.merma_porcentaje !== null &&
+          process.merma_porcentaje !== undefined
       );
 
       const mermaAverage = closedProcesses.length
@@ -685,22 +688,16 @@ export const dataService = {
       throw new Error("La carretada no puede exceder los bultos disponibles del lote.");
     }
 
-    const avgWeightPerBundle =
-      availability.remainingPieces > 0
-        ? availability.remainingLbs / availability.remainingPieces
-        : 0;
-    const librasEnviadas = Number((avgWeightPerBundle * piezasEnviadas).toFixed(2));
-
     const { data, error } = await supabase
       .from("procesos_humo")
       .insert([
         {
           entrada_id: entry.id,
           proveedor_id: entry.proveedor_id,
-          libras_enviadas: librasEnviadas,
+          libras_enviadas: 0,
           piezas_enviadas: piezasEnviadas,
           ahumador_asignado: processData.ahumador_asignado,
-          operario_servicio: processData.operario_servicio?.trim() || null,
+          operario_servicio: processData.trabajador_trajo?.trim() || null,
           usuario_despacha_id: usuarioId,
           estado: PROCESS_STATUS.inProgress,
         },
@@ -731,6 +728,7 @@ export const dataService = {
         estado,
         usuario_despacha_id,
         usuario_recibe_id,
+        recepciones_humo(id, bultos, estado, motivo_danado, descripcion_estado, trabajador_nombre, created_at),
         entradas (
           id,
           fecha,
@@ -751,17 +749,96 @@ export const dataService = {
       (data || []).flatMap((process) => [process.usuario_despacha_id, process.usuario_recibe_id])
     );
 
-    return (data || []).map((process) => ({
+    return (data || []).map((process) => {
+      const recepciones = process.recepciones_humo || [];
+      const recibidos = recepciones.reduce((sum, row) => sum + toInteger(row.bultos), 0);
+      return ({
       ...process,
+      recepciones_humo: recepciones,
+      bultos_recibidos: recibidos,
+      bultos_pendientes: Math.max(toInteger(process.piezas_enviadas) - recibidos, 0),
       despachador: usersMap[process.usuario_despacha_id]?.nombre || "Sin usuario",
       receptor: usersMap[process.usuario_recibe_id]?.nombre || "Sin usuario",
+    });
+    }).filter((process) => process.estado === PROCESS_STATUS.inProgress);
+  },
+
+  async getReporteRecepciones() {
+    const { data, error } = await supabase
+      .from("procesos_humo")
+      .select(`
+        id,
+        entrada_id,
+        piezas_enviadas,
+        piezas_regreso,
+        libras_regreso,
+        merma_porcentaje,
+        estado,
+        ahumador_asignado,
+        fecha_envio,
+        fecha_regreso,
+        operario_servicio,
+        entradas(total_libras, total_bultos, fecha, proveedores(nombre)),
+        recepciones_humo(id, bultos, estado, motivo_danado, descripcion_estado, trabajador_nombre, created_at)
+      `)
+      .neq("estado", PROCESS_STATUS.inProgress)
+      .order("fecha_regreso", { ascending: false });
+
+    if (error) throw error;
+
+    const completed = (data || []).map((process) => ({
+      ...process,
+      recepciones_humo: process.recepciones_humo || [],
+      bultos_recibidos: (process.recepciones_humo || []).reduce(
+        (sum, reception) => sum + toInteger(reception.bultos),
+        0
+      ),
     }));
+
+    return {
+      completed,
+      damaged: completed.flatMap((process) =>
+        process.recepciones_humo
+          .filter((reception) => reception.estado === "danado")
+          .map((reception) => ({ ...reception, proceso: process }))
+      ),
+    };
+  },
+
+  async guardarRepeso(processId, librasRecibidas) {
+    const receivedWeight = toNumber(librasRecibidas);
+    if (receivedWeight <= 0) throw new Error("Ingresa el peso total que regresó.");
+
+    const { data: process, error: processError } = await supabase
+      .from("procesos_humo")
+      .select("id, piezas_enviadas, piezas_regreso, entradas(total_libras, total_bultos)")
+      .eq("id", processId)
+      .single();
+    if (processError) throw processError;
+
+    const entry = process.entradas;
+    const initialBundles = toInteger(entry?.total_bultos);
+    const initialWeight = toNumber(entry?.total_libras);
+    if (!initialBundles || !initialWeight) {
+      throw new Error("El lote no tiene peso y cantidad de bultos iniciales para calcular la merma.");
+    }
+
+    const estimatedSentWeight = (initialWeight / initialBundles) * toInteger(process.piezas_enviadas);
+    const percentage = Number((((estimatedSentWeight - receivedWeight) / estimatedSentWeight) * 100).toFixed(2));
+    const status = percentage < 0 ? "peso_superior" : percentage <= 10 ? "aceptable" : percentage <= 15 ? "advertencia" : "excesiva";
+    const { error } = await supabase.from("procesos_humo").update({
+      libras_regreso: receivedWeight,
+      merma_porcentaje: percentage,
+    }).eq("id", processId);
+    if (error) throw error;
+
+    return { receivedWeight, estimatedSentWeight, mermaPorcentaje: percentage, status };
   },
 
   async guardarRecepcionHumo(processId, entradaId, payload) {
     const { data: process, error: processError } = await supabase
       .from("procesos_humo")
-      .select("id, libras_enviadas, piezas_enviadas")
+      .select("id, piezas_enviadas, estado, recepciones_humo(bultos, estado)")
       .eq("id", processId)
       .single();
 
@@ -769,82 +846,50 @@ export const dataService = {
       throw processError;
     }
 
-    const initialWeight = toNumber(process.libras_enviadas);
-    const finalWeight = toNumber(payload.libras_regreso);
-    const piecesBack = toInteger(payload.piezas_regreso, process.piezas_enviadas || 0);
     const sentPieces = toInteger(process.piezas_enviadas);
-    const missingPieces = payload.regresaron_todos ? 0 : Math.max(sentPieces - piecesBack, 0);
-    const extraPieces = Math.max(piecesBack - sentPieces, 0);
-
-    if (piecesBack <= 0) {
-      throw new Error("Debes registrar al menos un bulto de regreso.");
+    const returnedAlready = (process.recepciones_humo || []).reduce((sum, row) => sum + toInteger(row.bultos), 0);
+    const piecesBack = toInteger(payload.bultos);
+    if (!piecesBack || piecesBack < 1) throw new Error("Indica cuántos bultos regresaron.");
+    if (!payload.trabajador_nombre?.trim()) throw new Error("Indica quién trajo los bultos.");
+    if (payload.estado === "danado" && (!payload.motivo_danado?.trim() || !payload.descripcion_estado?.trim())) {
+      throw new Error("Para registrar bultos dañados debes explicar por qué y cómo llegaron.");
     }
+    if (payload.estado !== "bueno" && payload.estado !== "danado") throw new Error("Selecciona el estado de los bultos.");
 
-    if (!payload.regresaron_todos && missingPieces <= 0) {
-      throw new Error("Si no regresaron todos, debes indicar una cantidad menor a la enviada.");
-    }
+    const { error: returnError } = await supabase.from("recepciones_humo").insert({
+      proceso_humo_id: processId,
+      bultos: piecesBack,
+      estado: payload.estado,
+      motivo_danado: payload.estado === "danado" ? payload.motivo_danado.trim() : null,
+      descripcion_estado: payload.estado === "danado" ? payload.descripcion_estado.trim() : null,
+      trabajador_nombre: payload.trabajador_nombre.trim(),
+      usuario_recibe_id: payload.usuario_recibe_id || null,
+    });
+    if (returnError) throw returnError;
 
-    if (!payload.regresaron_todos && !payload.motivo_faltante?.trim()) {
-      throw new Error("Debes especificar por que no regresaron todos los quesos.");
-    }
+    const totalReturned = returnedAlready + piecesBack;
+    const declaredMissing = Boolean(payload.declarar_faltante);
+    const isComplete = totalReturned >= sentPieces || declaredMissing;
+    const hasDamage = payload.estado === "danado" || (process.recepciones_humo || []).some((row) => row.estado === "danado");
+    const nextProcessState = isComplete
+      ? hasDamage || declaredMissing ? PROCESS_STATUS.alert : PROCESS_STATUS.finished
+      : PROCESS_STATUS.inProgress;
+    const { error: updateError } = await supabase.from("procesos_humo").update({
+      piezas_regreso: totalReturned,
+      fecha_regreso: isComplete ? new Date().toISOString() : null,
+      usuario_recibe_id: payload.usuario_recibe_id || null,
+      estado: nextProcessState,
+    }).eq("id", processId);
+    if (updateError) throw updateError;
 
-    if (finalWeight <= 0 || finalWeight > initialWeight) {
-      throw new Error("La recepcion debe ser mayor que cero y menor o igual al peso enviado.");
-    }
-
-    const merma = Number((((initialWeight - finalWeight) / initialWeight) * 100).toFixed(2));
-    const nextProcessState =
-      payload.regresaron_todos && merma < 10 ? PROCESS_STATUS.finished : PROCESS_STATUS.alert;
-
-    const { error: updateProcessError } = await supabase
-      .from("procesos_humo")
-      .update({
-        libras_regreso: finalWeight,
-        piezas_regreso: piecesBack,
-        merma_porcentaje: merma,
-        fecha_regreso: new Date().toISOString(),
-        usuario_recibe_id: payload.usuario_recibe_id,
-        estado: nextProcessState,
-      })
-      .eq("id", processId);
-
-    if (updateProcessError) {
-      throw updateProcessError;
-    }
-
-    if (missingPieces > 0 || extraPieces > 0) {
-      const notes = [
-        missingPieces > 0
-          ? `faltaron ${missingPieces} bulto(s). Motivo: ${payload.motivo_faltante.trim()}`
-          : null,
-        extraPieces > 0 ? `regresaron ${extraPieces} bulto(s) adicionales por corte.` : null,
-      ]
-        .filter(Boolean)
-        .join(" ");
-
-      const { error: mermaError } = await supabase.from("mermas").insert([
-        {
-          libras_perdidas: Number((initialWeight - finalWeight).toFixed(2)),
-          motivo: `Proceso ${processId}: ${notes}`,
-          fecha: new Date().toISOString(),
-        },
-      ]);
-
-      if (mermaError) {
-        throw mermaError;
-      }
-    }
-
-    const availability = await recalculateEntryState(entradaId);
+    if (isComplete) await recalculateEntryState(entradaId);
 
     return {
-      librasSalida: finalWeight,
-      mermaCalculada: merma,
-      piezasRegreso: piecesBack,
-      piezasFaltantes: missingPieces,
-      piezasExtra: extraPieces,
+      piezasRegreso: totalReturned,
+      piezasPendientes: Math.max(sentPieces - totalReturned, 0),
+      piezasFaltantes: declaredMissing ? Math.max(sentPieces - totalReturned, 0) : 0,
       estadoProceso: nextProcessState,
-      entradaEstado: availability.estado,
+      finalizado: isComplete,
     };
   },
 

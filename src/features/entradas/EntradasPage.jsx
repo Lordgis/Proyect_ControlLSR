@@ -20,7 +20,7 @@ const STORAGE_KEYS = {
 const INITIAL_DISPATCH_FORM = {
   piezas_enviadas: "",
   ahumador_asignado: "Ahumador 1",
-  operario_servicio: "",
+  trabajador_trajo: "",
 };
 
 function getStoredWeights() {
@@ -378,7 +378,7 @@ export default function EntradasPage({ user }) {
               <div>
                 <strong>{selectedEntry.proveedores?.nombre || "Proveedor"}</strong>
                 <p style={styles.highlightText}>
-                  Restan {selectedEntry.bultos_disponibles} bultos y {selectedEntry.libras_disponibles_calculadas.toFixed(2)} lbs
+                  Restan {selectedEntry.bultos_disponibles} bultos
                 </p>
               </div>
             </div>
@@ -416,14 +416,14 @@ export default function EntradasPage({ user }) {
             </div>
           </div>
 
-          <label style={styles.label}>Operario de servicio</label>
+          <label style={styles.label}>Trabajador que trae la carretada</label>
           <input
             style={styles.field}
-            value={dispatchForm.operario_servicio}
+            value={dispatchForm.trabajador_trajo}
             onChange={(event) =>
-              setDispatchForm((current) => ({ ...current, operario_servicio: event.target.value }))
+              setDispatchForm((current) => ({ ...current, trabajador_trajo: event.target.value }))
             }
-            placeholder="Nombre de quien recibe la carretada"
+            placeholder="Nombre del trabajador"
           />
 
           <button type="button" style={styles.dispatchButton} disabled={loadingDispatch} onClick={handleDispatch}>
@@ -439,7 +439,7 @@ export default function EntradasPage({ user }) {
                 <div key={entry.id} style={styles.availableItem}>
                   <strong>{entry.proveedores?.nombre || "Proveedor"}</strong>
                   <span>
-                    {entry.bultos_disponibles} bultos disponibles - {entry.libras_disponibles_calculadas.toFixed(2)} lbs
+                    {entry.bultos_disponibles} bultos disponibles
                   </span>
                 </div>
               ))

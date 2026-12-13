@@ -5,7 +5,8 @@ import AhumadoPage from "../../features/ahumado/AhumadoPage";
 import DashboardPage from "../../features/dashboard/DashboardPage";
 import EntradasPage from "../../features/entradas/EntradasPage";
 import ProveedoresPage from "../../features/proveedores/ProveedoresPage";
-import RepesoPage from "../../features/repeso/RepesoPage";
+import RepesoPage from "../../features/repeso/RepesoReportPage";
+import RecepcionPage from "../../features/repeso/RepesoPage";
 import UsuariosPage from "../../features/usuarios/UsuariosPage";
 import MainLayout from "../../shared/layout/MainLayout";
 import NotFoundPage from "../../shared/pages/NotFoundPage";
@@ -46,7 +47,8 @@ export default function AppRouter({ session, userProfile }) {
         <Route index element={<DashboardPage session={session} userProfile={userProfile} />} />
         <Route path={APP_ROUTES.entradas.slice(1)} element={<EntradasPage user={session?.user} />} />
         <Route path={APP_ROUTES.ahumado.slice(1)} element={<AhumadoPage session={session} />} />
-        <Route path={APP_ROUTES.repeso.slice(1)} element={<RepesoPage session={session} />} />
+        <Route path={APP_ROUTES.recepcion.slice(1)} element={<RecepcionPage session={session} />} />
+        <Route path={APP_ROUTES.repeso.slice(1)} element={<RepesoPage />} />
         <Route
           path={APP_ROUTES.proveedores.slice(1)}
           element={

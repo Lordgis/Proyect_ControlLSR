@@ -14,7 +14,7 @@ function formatDate(value) {
 const INITIAL_FORM = {
   piezas_enviadas: "",
   ahumador_asignado: "Ahumador 1",
-  operario_servicio: "",
+  trabajador_trajo: "",
 };
 
 export default function AhumadoPage({ session }) {
@@ -150,7 +150,7 @@ export default function AhumadoPage({ session }) {
                     <div>
                       <p style={styles.rowTitle}>{entry.proveedores?.nombre || "Proveedor no disponible"}</p>
                       <p style={styles.rowMeta}>
-                        {availability.remainingPieces} bultos disponibles | {availability.remainingLbs.toFixed(2)} lbs |{" "}
+                        {availability.remainingPieces} bultos disponibles |{" "}
                         {formatDate(entry.fecha)}
                       </p>
                     </div>
@@ -173,7 +173,7 @@ export default function AhumadoPage({ session }) {
                 <div>
                   <strong>{selectedEntry.proveedores?.nombre || "Proveedor"}</strong>
                   <p style={styles.highlightText}>
-                    Restan {selectedAvailability.remainingPieces} bultos y {selectedAvailability.remainingLbs.toFixed(2)} lbs
+                    Restan {selectedAvailability.remainingPieces} bultos
                   </p>
                 </div>
               </div>
@@ -204,16 +204,16 @@ export default function AhumadoPage({ session }) {
                 <option value="Ahumador 2">Ahumador 2</option>
               </select>
 
-              <label style={styles.label}>Operario de servicio</label>
+              <label style={styles.label}>Trabajador que trae la carretada</label>
               <div style={styles.inputWrap}>
                 <UserCog size={18} color="#94a3b8" />
                 <input
                   style={styles.input}
-                  value={form.operario_servicio}
+                  value={form.trabajador_trajo}
                   onChange={(event) =>
-                    setForm((current) => ({ ...current, operario_servicio: event.target.value }))
+                    setForm((current) => ({ ...current, trabajador_trajo: event.target.value }))
                   }
-                  placeholder="Nombre de quien recibe la carretada"
+                  placeholder="Nombre del trabajador"
                 />
               </div>
 
