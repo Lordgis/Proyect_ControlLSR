@@ -136,6 +136,13 @@ VITE_SUPABASE_URL="https://tu-proyecto.supabase.co"
 VITE_SUPABASE_ANON_KEY="tu-anon-key"
 ```
 
+### Despliegue en Vercel
+
+Configura el directorio raiz del proyecto como `.` y agrega `VITE_SUPABASE_URL` y
+`VITE_SUPABASE_ANON_KEY` en **Settings > Environment Variables** para los entornos que uses
+(Production, Preview y/o Development). Luego crea un nuevo despliegue. El archivo `vercel.json`
+incluye la reescritura necesaria para que las rutas de la aplicacion React funcionen al recargar.
+
 ### 5. Preparar Supabase
 
 Este repositorio incluye `supabase/sql/usuarios_rls.sql` para politicas RLS relacionadas con la tabla `usuarios`.
