@@ -1,6 +1,4 @@
-import { createClient } from "@supabase/supabase-js";
-import { ENV } from "../../config/env";
-import { supabase } from "../lib/supabaseClient";
+import { createSupabaseClient, supabase } from "../lib/supabaseClient";
 
 const DEFAULT_PROFILE = { rol: "trabajador", nombre: "Operador", email: "" };
 
@@ -15,7 +13,7 @@ const PROCESS_STATUS = {
   alert: "alerta_merma",
 };
 
-const signupClient = createClient(ENV.supabaseUrl, ENV.supabaseAnonKey, {
+const signupClient = createSupabaseClient({
   auth: {
     persistSession: false,
     autoRefreshToken: false,

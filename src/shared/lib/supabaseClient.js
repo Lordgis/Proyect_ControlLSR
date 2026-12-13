@@ -1,7 +1,10 @@
 import { createClient } from "@supabase/supabase-js";
 import { ENV } from "../../config/env";
 
-export const supabase = createClient(
-  ENV.supabaseUrl || "https://configuration-missing.supabase.co",
-  ENV.supabaseAnonKey || "configuration-missing"
-);
+const supabaseUrl = ENV.supabaseUrl || "https://configuration-missing.supabase.co";
+const supabaseAnonKey = ENV.supabaseAnonKey || "configuration-missing";
+
+export const createSupabaseClient = (options) =>
+  createClient(supabaseUrl, supabaseAnonKey, options);
+
+export const supabase = createSupabaseClient();
