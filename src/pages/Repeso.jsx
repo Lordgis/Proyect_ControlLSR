@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Calculator,
@@ -8,9 +8,31 @@ import {
   Scale,
   Trash2,
 } from "lucide-react";
-import { supabase } from "../lib/supabase";
 import { dataService } from "../services/dataService";
+// ...existing code...
 
+async function getUsersMap(userIds) {
+  const ids = [...new Set((userIds || []).filter(Boolean))];
+  if (ids.length === 0) {
+    return {};
+  }
+
+  const { data, error } = await supabase
+    .from("usuarios")
+    .select("id, nombre, rol")  // Removido 'email' para evitar error de columna inexistente
+    .in("id", ids);
+
+  if (error) {
+    throw error;
+  }
+
+  return (data || []).reduce((accumulator, user) => {
+    accumulator[user.id] = user;
+    return accumulator;
+  }, {});
+}
+
+// ...existing code...
 function formatDateTime(value) {
   return new Date(value).toLocaleString("es-GT", {
     day: "2-digit",
@@ -39,7 +61,11 @@ export default function Repeso({ session }) {
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState({ type: "", text: "" });
 
-  const loadCarretadas = useCallback(async () => {
+  useEffect(() => {
+    loadCarretadas();
+  }, []);
+
+  async function loadCarretadas() {
     try {
       const data = await dataService.getLotesEnHumo();
       setCarretadas(data);
@@ -52,24 +78,7 @@ export default function Repeso({ session }) {
     } finally {
       setLoading(false);
     }
-  }, []);
-
-  useEffect(() => {
-    loadCarretadas();
-
-    const channel = supabase
-      .channel("repeso-sync")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "procesos_humo" },
-        loadCarretadas
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [loadCarretadas]);
+  }
 
   const totalLibras = useMemo(
     () => filasRecepcion.reduce((total, row) => total + Number.parseFloat(row.libras || 0), 0),
