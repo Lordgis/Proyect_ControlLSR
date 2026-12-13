@@ -9,30 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { dataService } from "../services/dataService";
-// ...existing code...
 
-async function getUsersMap(userIds) {
-  const ids = [...new Set((userIds || []).filter(Boolean))];
-  if (ids.length === 0) {
-    return {};
-  }
-
-  const { data, error } = await supabase
-    .from("usuarios")
-    .select("id, nombre, rol")  // Removido 'email' para evitar error de columna inexistente
-    .in("id", ids);
-
-  if (error) {
-    throw error;
-  }
-
-  return (data || []).reduce((accumulator, user) => {
-    accumulator[user.id] = user;
-    return accumulator;
-  }, {});
-}
-
-// ...existing code...
 function formatDateTime(value) {
   return new Date(value).toLocaleString("es-GT", {
     day: "2-digit",
